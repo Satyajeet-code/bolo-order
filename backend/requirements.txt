@@ -1,0 +1,11 @@
+fastapi>=0.119
+uvicorn[standard]>=0.30
+asyncpg>=0.30
+pydantic>=2.9
+python-dotenv>=1.0
+
+# tests and linting
+pytest>=8
+pytest-asyncio>=0.24
+httpx>=0.27
+ruff>=0.6
