@@ -1,0 +1,23 @@
+# Local PostgreSQL for development.   Start:  docker compose up -d      Stop:  docker compose down
+# Port 5433 (not 5432) so it does not clash with a PostgreSQL that is already running on this machine.
+# The data lives in the bolo_pgdata volume: `docker compose down -v` deletes it.
+services:
+  postgres:
+    image: postgres:16
+    container_name: bolo-pg
+    environment:
+      POSTGRES_USER: bolo
+      POSTGRES_PASSWORD: bolo
+      POSTGRES_DB: bolo
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - bolo_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bolo -d bolo"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  bolo_pgdata:
