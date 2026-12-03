@@ -22,8 +22,8 @@ def _int(name: str, default: int) -> int:
     return int(os.environ.get(name, str(default)))
 
 
-def _list(name: str, default: str) -> list[str]:
-    return [item.strip() for item in os.environ.get(name, default).split(",") if item.strip()]
+def _bool(name: str, default: bool) -> bool:
+    return os.environ.get(name, str(default)).strip().lower() in ("1", "true", "yes", "on")
 
 
 # Logging: LOG_LEVEL is DEBUG, INFO, WARNING or ERROR. The log goes to the console and to logs/app.log.
@@ -37,10 +37,18 @@ DB_POOL_MAX_SIZE = _int("DB_POOL_MAX_SIZE", 10)
 DB_COMMAND_TIMEOUT_SECONDS = _int("DB_COMMAND_TIMEOUT_SECONDS", 10)
 DB_ACQUIRE_TIMEOUT_SECONDS = _int("DB_ACQUIRE_TIMEOUT_SECONDS", 5)
 
-# Browser origins allowed to call the API (the Vite dev server by default).
-CORS_ORIGINS = _list("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
+# Login. The browser keeps a random session token in an HttpOnly cookie; the database keeps only its hash.
+# SESSION_COOKIE_SECURE must be true once the app is served over HTTPS (browsers refuse it on plain http except on
+# localhost, so it is off by default for development).
+SESSION_DAYS = _int("SESSION_DAYS", 7)
+SESSION_COOKIE_NAME = os.environ.get("SESSION_COOKIE_NAME", "bolo_session")
+SESSION_COOKIE_SECURE = _bool("SESSION_COOKIE_SECURE", False)
 
 # Gemini on the Gemini Enterprise Agent Platform (formerly Vertex AI). Uses the logged-in Google credentials.
 GOOGLE_CLOUD_PROJECT = os.environ.get("GOOGLE_CLOUD_PROJECT", "")
 GOOGLE_CLOUD_LOCATION = os.environ.get("GOOGLE_CLOUD_LOCATION", "asia-south1")
 GOOGLE_GENAI_USE_ENTERPRISE = os.environ.get("GOOGLE_GENAI_USE_ENTERPRISE", "TRUE")
+
+# Voice agent (Gemini Live through ADK run_live).
+LIVE_MODEL = os.environ.get("LIVE_MODEL", "gemini-3.8-live")
+LIVE_VOICE_NAME = os.environ.get("LIVE_VOICE_NAME", "Kore")

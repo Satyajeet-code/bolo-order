@@ -7,12 +7,14 @@ GET /api/health  }
 200 when the database answers (status "ok", or "degraded" when pg_trgm is missing), 503 when it does not.
 """
 
+import uuid
+
 import asyncpg
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import JSONResponse
 
 from controllers.health_controller import HealthController
-from dependencies import get_db, get_request_id
+from dependencies import get_db
 from schemas.health import HealthResponse
 from utils.helpers import safe_exc_info
 from utils.logger import AppLogger
@@ -24,11 +26,9 @@ router = APIRouter(tags=["Health"])
 
 @router.get("/health", response_model=HealthResponse)
 @router.get("/api/health", response_model=HealthResponse)
-async def health_check(
-    request_id: str = Depends(get_request_id),
-    conn: asyncpg.Connection = Depends(get_db),
-):
+async def health_check(conn: asyncpg.Connection = Depends(get_db)):
     """Whether the API is up, the database answers and the database is ready for Bolo Order."""
+    request_id = str(uuid.uuid4())
     try:
         logger.debug("request_id: '%s' GET /health", request_id)
 
