@@ -29,3 +29,15 @@ def test_safe_exc_info_works_for_a_plain_exception():
     _, exc_value, _ = safe_exc_info(ValueError("order for Sharma General Store"))
     assert "ValueError" in str(exc_value)
     assert "Sharma" not in str(exc_value)
+
+
+def test_request_id_from_header_keeps_a_uuid_and_makes_a_new_one_for_anything_else():
+    import uuid
+
+    from utils.helpers import request_id_from_header
+
+    sent = str(uuid.uuid4())
+    assert request_id_from_header(sent) == sent
+    for bad in (None, "", "not-a-uuid", "x" * 500):
+        generated = request_id_from_header(bad)
+        assert str(uuid.UUID(generated)) == generated and generated != bad

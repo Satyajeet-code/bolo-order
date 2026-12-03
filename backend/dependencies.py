@@ -2,28 +2,19 @@
 FastAPI dependencies shared by the routes.
 """
 
-import uuid
 from collections.abc import AsyncIterator
 
 import asyncpg
-from fastapi import Header, HTTPException, status
+from fastapi import Depends, Header, HTTPException, Request, status
 
+import config
+from controllers.auth_controller import AuthController
 from database import db
-from utils.helpers import safe_exc_info
+from schemas.auth import UserResponse
+from utils.helpers import request_id_from_header, safe_exc_info
 from utils.logger import AppLogger
 
 logger = AppLogger.get_logger(__file__)
-
-
-def get_request_id(x_request_id: str | None = Header(default=None)) -> str:
-    """
-    The request id of a route, passed down route -> controller -> service -> repository.
-
-    The frontend sends X-Request-ID and that value is used (cut to 32 characters). When it is missing (a call
-    from another service, or a test) a new id is generated.
-    """
-    supplied = (x_request_id or "").strip()[:32]
-    return supplied or str(uuid.uuid4())
 
 
 async def get_db() -> AsyncIterator[asyncpg.Connection]:
@@ -47,3 +38,23 @@ async def get_db() -> AsyncIterator[asyncpg.Connection]:
         yield conn
     finally:
         await connection_cm.__aexit__(None, None, None)
+
+
+async def get_current_user(
+    request: Request,
+    conn: asyncpg.Connection = Depends(get_db),
+    x_request_id: str | None = Header(default=None),
+) -> UserResponse:
+    """The signed-in user, found from the session cookie. Answers 401 when there is no valid login."""
+    request_id = request_id_from_header(x_request_id)
+    user = await AuthController(request_id=request_id, conn=conn).me(request.cookies.get(config.SESSION_COOKIE_NAME))
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Please log in.")
+    return user
+
+
+async def require_admin(user: UserResponse = Depends(get_current_user)) -> UserResponse:
+    """The signed-in user, who must be an admin. Answers 403 for anyone else."""
+    if user.role != "admin":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only the admin can do this.")
+    return user

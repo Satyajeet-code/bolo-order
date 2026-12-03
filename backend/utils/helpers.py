@@ -3,6 +3,7 @@ Small helpers used by every layer.
 """
 
 import types
+import uuid
 
 
 class HiddenErrorDetail(Exception):
@@ -27,3 +28,14 @@ def safe_exc_info(exc: BaseException) -> tuple[type[BaseException], BaseExceptio
         detail += f" (SQLSTATE {sqlstate})"
     hidden = HiddenErrorDetail(f"{detail} - message hidden because it can contain personal data")
     return (HiddenErrorDetail, hidden, exc.__traceback__)
+
+
+def request_id_from_header(header_value: str | None) -> str:
+    """
+    The request id of a request that comes from the web app. The app sends one in the X-Request-ID header (a UUID), so
+    a call can be followed from the browser into the logs. No header, or anything that is not a UUID, gets a new one.
+    """
+    try:
+        return str(uuid.UUID(header_value)) if header_value else str(uuid.uuid4())
+    except ValueError:
+        return str(uuid.uuid4())

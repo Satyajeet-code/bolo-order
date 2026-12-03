@@ -11,7 +11,10 @@ from fastapi.middleware.cors import CORSMiddleware
 
 import config  # loads backend/.env, so it must come before the logger is configured
 from database import db
+from routes.auth_routes import router as auth_router
 from routes.health_routes import router as health_router
+from routes.salesman_routes import router as salesman_router
+from routes.voice_routes import router as voice_router
 from utils.logger import AppLogger
 
 logger = AppLogger.get_logger(__file__)
@@ -46,6 +49,14 @@ async def lifespan(app: FastAPI):
         logger.info("Application shutdown complete")
 
 
+# Websites allowed to call the API with the login cookie, and to open the voice websocket (routes/voice_routes.py reads
+# the same list from app.state). Add the production address here when there is one, and keep localhost out of the
+# production list.
+origins = [
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+]
+
 app = FastAPI(
     title="Bolo Order API",
     description="Voice-to-voice order agent for FMCG and pharma distributors",
@@ -53,15 +64,20 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+app.state.allowed_origins = origins
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=config.CORS_ORIGINS,
+    allow_origins=origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
 app.include_router(health_router)
+app.include_router(auth_router)
+app.include_router(salesman_router)
+app.include_router(voice_router)
 
 if __name__ == "__main__":
     import uvicorn

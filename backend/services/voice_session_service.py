@@ -1,0 +1,150 @@
+"""
+Voice Session Service
+
+One voice call between a salesman's browser and the Gemini Live agent, through ADK's run_live:
+- upload: the browser's microphone chunks go into ADK's LiveRequestQueue;
+- download: the model's audio and the transcript of both sides go back to the browser.
+
+Nothing is saved and there are no tools yet. The call never holds a database connection.
+Transcripts and audio are personal data: never logged.
+"""
+
+import asyncio
+import uuid
+from collections.abc import Callable
+from typing import Any
+
+from fastapi import WebSocket, WebSocketDisconnect
+from google.adk.agents import Agent
+from google.adk.agents.live_request_queue import LiveRequestQueue
+from google.adk.runners import Runner
+from google.adk.sessions import InMemorySessionService
+from google.genai import types
+
+import config
+from integrations.gemini_live import GeminiLiveIntegration
+from schemas.auth import UserResponse
+from schemas.voice import VoiceServerEvent
+from utils.helpers import safe_exc_info
+from utils.logger import AppLogger
+
+logger = AppLogger.get_logger(__file__)
+
+
+class VoiceSessionService:
+    """
+    Service for one voice call (route -> VoiceController -> VoiceSessionService).
+
+    Attributes:
+        request_id: Unique identifier for tracking the call across log lines
+        integration: Builds the ADK agent and the Live session settings
+    """
+
+    def __init__(self, request_id: str, runner_factory: Callable[[Agent], Any] | None = None):
+        """
+        Args:
+            request_id: Unique request identifier
+            runner_factory: Builds the object whose run_live() talks to the model. Defaults to an ADK Runner;
+                tests pass a fake.
+        """
+        self.request_id = request_id
+        self.integration = GeminiLiveIntegration(request_id=request_id)
+        self._runner_factory = runner_factory or self._default_runner
+
+    @staticmethod
+    def is_configured() -> bool:
+        """True when a Google Cloud project is set, so the model can be reached."""
+        project = config.GOOGLE_CLOUD_PROJECT
+        return bool(project) and not project.startswith("<")
+
+    async def run(self, websocket: WebSocket, salesman: UserResponse) -> None:
+        """Runs the call until the browser leaves or ends it, or the model stops."""
+        session_id = str(uuid.uuid4())  # names the call in the logs and in ADK
+        logger.info("request_id: '%s' Voice call started (session_id: %s)", self.request_id, session_id)
+        queue = LiveRequestQueue()
+        runner = self._runner_factory(self.integration.build_agent(salesman.distributor_name))
+
+        upload = asyncio.create_task(self._upload(websocket, queue))
+        download = asyncio.create_task(self._download(websocket, runner, queue, str(salesman.id), session_id))
+        done, pending = await asyncio.wait({upload, download}, return_when=asyncio.FIRST_COMPLETED)
+
+        queue.close()
+        for task in pending:
+            task.cancel()
+        for task in done:
+            error = task.exception()
+            # A browser that closes the connection mid-send is the normal end of a call, not an error.
+            if error and not isinstance(error, WebSocketDisconnect | RuntimeError):
+                logger.error(
+                    "request_id: '%s' The voice call failed (session_id: %s)",
+                    self.request_id,
+                    session_id,
+                    exc_info=safe_exc_info(error),
+                )
+        logger.info("request_id: '%s' Voice call ended (session_id: %s)", self.request_id, session_id)
+
+    @staticmethod
+    async def _upload(websocket: WebSocket, queue: LiveRequestQueue) -> None:
+        """Browser -> model. A binary frame is microphone audio; a text frame ({"type": "end"}) ends the call."""
+        while True:
+            message = await websocket.receive()
+            if message["type"] == "websocket.disconnect" or message.get("text") is not None:
+                return
+            if message.get("bytes"):
+                queue.send_realtime(
+                    types.Blob(data=message["bytes"], mime_type=GeminiLiveIntegration.INPUT_AUDIO_MIME_TYPE)
+                )
+
+    async def _download(
+        self, websocket: WebSocket, runner: Any, queue: LiveRequestQueue, user_id: str, session_id: str
+    ) -> None:
+        """Model -> browser: audio as binary frames, transcripts and turn signals as JSON events."""
+        async for event in runner.run_live(
+            user_id=user_id,
+            session_id=session_id,
+            live_request_queue=queue,
+            run_config=self.integration.build_run_config(),
+        ):
+            if event.error_code or event.error_message:
+                logger.error(
+                    "request_id: '%s' The model reported an error (code: %s)", self.request_id, event.error_code
+                )
+                await self._send(websocket, VoiceServerEvent(type="error", message="The voice service had a problem."))
+
+            for part in event.content.parts if event.content and event.content.parts else []:
+                if part.inline_data and part.inline_data.data:
+                    await websocket.send_bytes(part.inline_data.data)
+
+            # A fragment (final=False) is appended by the browser; the final one carries the whole text.
+            for speaker, transcription in (
+                ("salesman", event.input_transcription),
+                ("agent", event.output_transcription),
+            ):
+                if transcription and transcription.text:
+                    await self._send(
+                        websocket,
+                        VoiceServerEvent(
+                            type="transcript",
+                            speaker=speaker,
+                            text=transcription.text,
+                            final=bool(transcription.finished),
+                        ),
+                    )
+
+            if event.interrupted:
+                await self._send(websocket, VoiceServerEvent(type="interrupted"))
+            if event.turn_complete:
+                await self._send(websocket, VoiceServerEvent(type="turn_complete"))
+
+    def _default_runner(self, agent: Agent) -> Runner:
+        """The real ADK runner. ADK's conversation state is in memory: this call is all it ever holds."""
+        return Runner(
+            app_name="bolo_order",
+            agent=agent,
+            session_service=InMemorySessionService(),
+            auto_create_session=True,
+        )
+
+    @staticmethod
+    async def _send(websocket: WebSocket, event: VoiceServerEvent) -> None:
+        await websocket.send_json(event.model_dump(exclude_none=True))

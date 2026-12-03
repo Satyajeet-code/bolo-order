@@ -11,3 +11,7 @@ __pycache__/
 # Logs
 backend/logs/*.log
 CLAUDE.md
+
+# Frontend
+node_modules/
+frontend/dist/

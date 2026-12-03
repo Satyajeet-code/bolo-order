@@ -1,0 +1,199 @@
+"""
+The voice call without a network: a fake model and a fake browser connection.
+"""
+
+import asyncio
+import json
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+from starlette.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
+
+import config
+from controllers.voice_controller import VoiceController
+from integrations.gemini_live import GeminiLiveIntegration
+from main import app
+from schemas.auth import UserResponse
+from services.voice_session_service import VoiceSessionService
+
+
+def _salesman(role: str = "salesman") -> UserResponse:
+    return UserResponse(
+        id=uuid4(), email="s@example.com", role=role, distributor_id=uuid4(), distributor_name="Sharma Distributors"
+    )
+
+
+class FakeWebSocket:
+    """The browser's side of the connection: `incoming` is what it sends, `sent` is what it receives."""
+
+    def __init__(self, incoming: list[dict]):
+        self.incoming = asyncio.Queue()
+        for message in incoming:
+            self.incoming.put_nowait(message)
+        self.events: list[dict] = []
+        self.audio: list[bytes] = []
+
+    async def receive(self):
+        return await self.incoming.get()
+
+    async def send_json(self, data):
+        self.events.append(data)
+
+    async def send_bytes(self, data):
+        self.audio.append(data)
+
+
+class FakeRunner:
+    """Stands in for the ADK runner: reads what the browser sent, then plays back the scripted model events."""
+
+    def __init__(self, events: list, received: list):
+        self._events = events
+        self._received = received
+
+    async def run_live(self, user_id, session_id, live_request_queue, run_config):
+        self._received.append(("config", run_config))
+        for event in self._events:
+            yield event
+        while True:  # a real call stays open until the browser leaves
+            request = await live_request_queue._queue.get()
+            if request.close:
+                return
+            if request.blob:
+                self._received.append(("audio", request.blob.data))
+
+
+def _event(**fields):
+    base = {
+        "content": None,
+        "partial": None,
+        "input_transcription": None,
+        "output_transcription": None,
+        "interrupted": None,
+        "turn_complete": None,
+        "error_code": None,
+        "error_message": None,
+    }
+    return SimpleNamespace(**{**base, **fields})
+
+
+def _speech(text, finished=False):
+    return SimpleNamespace(text=text, finished=finished)
+
+
+def _audio(data: bytes):
+    part = SimpleNamespace(inline_data=SimpleNamespace(data=data, mime_type="audio/pcm;rate=24000"))
+    return SimpleNamespace(parts=[part])
+
+
+async def _run_call(model_events, browser_messages):
+    received: list = []
+    service = VoiceSessionService(request_id="test", runner_factory=lambda agent: FakeRunner(model_events, received))
+    websocket = FakeWebSocket(browser_messages)
+    await asyncio.wait_for(service.run(websocket, _salesman()), timeout=5)
+    return websocket, received
+
+
+async def test_microphone_audio_reaches_the_model_and_the_model_audio_reaches_the_browser():
+    model_events = [_event(content=_audio(b"\x01\x02\x03\x04"))]
+    browser = [{"type": "websocket.receive", "bytes": b"mic-chunk"}, {"type": "websocket.disconnect"}]
+
+    websocket, received = await _run_call(model_events, browser)
+
+    assert websocket.audio == [b"\x01\x02\x03\x04"]
+    assert ("audio", b"mic-chunk") in received
+
+
+async def test_transcripts_are_forwarded_as_they_come_with_their_final_flag_and_turns_end_with_turn_complete():
+    model_events = [
+        _event(input_transcription=_speech("do packet ")),
+        _event(input_transcription=_speech("Surf Excel")),
+        _event(input_transcription=_speech("Do packet Surf Excel.", finished=True)),
+        _event(output_transcription=_speech("Theek hai")),
+        _event(turn_complete=True),
+    ]
+
+    websocket, _ = await _run_call(model_events, [{"type": "websocket.disconnect"}])
+
+    transcripts = [(e["speaker"], e["text"], e["final"]) for e in websocket.events if e["type"] == "transcript"]
+    assert transcripts == [
+        ("salesman", "do packet ", False),
+        ("salesman", "Surf Excel", False),
+        ("salesman", "Do packet Surf Excel.", True),
+        ("agent", "Theek hai", False),
+    ]
+    assert [e["type"] for e in websocket.events].count("turn_complete") == 1
+
+
+async def test_an_interruption_is_passed_on_and_ends_the_turn():
+    model_events = [_event(output_transcription=_speech("Main bata")), _event(interrupted=True)]
+
+    websocket, _ = await _run_call(model_events, [{"type": "websocket.disconnect"}])
+
+    assert "interrupted" in [e["type"] for e in websocket.events]
+
+
+async def test_an_end_message_ends_the_call():
+    browser = [{"type": "websocket.receive", "text": json.dumps({"type": "end"})}]
+
+    websocket, _ = await _run_call([], browser)  # returns instead of waiting for the browser to disconnect
+
+    assert websocket.events == []
+
+
+async def test_a_model_error_is_reported_to_the_browser_without_details():
+    model_events = [_event(error_code="500", error_message="internal detail")]
+
+    websocket, _ = await _run_call(model_events, [{"type": "websocket.disconnect"}])
+
+    errors = [e for e in websocket.events if e["type"] == "error"]
+    assert errors and "internal detail" not in json.dumps(errors)
+
+
+def test_the_session_settings_ask_for_spoken_answers_and_a_transcript_of_both_sides():
+    run_config = GeminiLiveIntegration(request_id="test").build_run_config()
+
+    assert run_config.response_modalities == ["AUDIO"]
+    assert run_config.input_audio_transcription is not None
+    assert run_config.output_audio_transcription is not None
+    assert run_config.speech_config.voice_config.prebuilt_voice_config.voice_name == config.LIVE_VOICE_NAME
+
+
+def test_the_agent_gets_the_distributor_name_and_the_model_from_the_settings():
+    agent = GeminiLiveIntegration(request_id="test").build_agent("Sharma Distributors")
+
+    assert agent.model == config.LIVE_MODEL
+    assert "Sharma Distributors" in agent.instruction
+
+
+async def test_the_controller_refuses_a_browser_that_is_not_logged_in(monkeypatch):
+    monkeypatch.setattr(config, "GOOGLE_CLOUD_PROJECT", "some-project")
+
+    assert await VoiceController(request_id="test").run_call(FakeWebSocket([]), None) == "not_logged_in"
+
+
+async def test_the_controller_refuses_when_the_model_is_not_configured(monkeypatch):
+    monkeypatch.setattr(config, "GOOGLE_CLOUD_PROJECT", "")
+
+    assert await VoiceController(request_id="test").run_call(FakeWebSocket([]), "token") == "not_configured"
+
+
+def test_a_page_of_another_website_cannot_open_the_voice_websocket():
+    client = TestClient(app)  # no lifespan: this is refused before the database is touched
+
+    with pytest.raises(WebSocketDisconnect) as refused:
+        with client.websocket_connect("/ws/voice", headers={"origin": "https://evil.example"}):
+            pass
+
+    assert refused.value.code == 4403
+
+
+def test_the_voice_websocket_closes_with_4401_without_a_login(monkeypatch):
+    monkeypatch.setattr(config, "GOOGLE_CLOUD_PROJECT", "some-project")
+    client = TestClient(app)
+
+    with client.websocket_connect("/ws/voice", headers={"origin": app.state.allowed_origins[0]}) as websocket:
+        message = websocket.receive()
+
+    assert message["type"] == "websocket.close" and message["code"] == 4401
