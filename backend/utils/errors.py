@@ -53,6 +53,22 @@ class NotReadBack(Exception):
     read-back. An order is posted only after the sentence of exactly this order was given to him."""
 
 
+class ApprovalPending(Exception):
+    """The call's order is held for the owner's decision: it cannot be changed, started again or posted meanwhile."""
+
+
+class ApprovalNotNeeded(Exception):
+    """The order fits the shop's credit limit (or is not a draft), so there is nothing for the owner to approve."""
+
+
+class ApprovalNotFound(Exception):
+    """There is no approval with this id in the owner's distribution."""
+
+
+class ApprovalAlreadyDecided(Exception):
+    """The approval was already rejected, or it expired: it can no longer be decided."""
+
+
 class NeedsApproval(Exception):
     """The order does not fit in the shop's credit limit, so only the owner may let it through."""
 

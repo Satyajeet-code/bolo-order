@@ -23,6 +23,41 @@ export interface CreatedSalesman extends Salesman {
   password: string;
 }
 
+export interface ApprovalLine {
+  item_name: string;
+  unit: string;
+  packets: number;
+  line_total: number;
+}
+
+/**
+ * An order that needs the owner. `pending`: not decided yet. `approved`: he approved it but it is not in Tally yet, so
+ * he can press Approve again. The credit numbers are the ones from when the order was held.
+ */
+export interface PendingApproval {
+  id: string;
+  status: "pending" | "approved";
+  shop_name: string;
+  salesman_email: string;
+  order_total: number;
+  credit_limit: number;
+  credit_used: number;
+  over_by: number;
+  created_at: string;
+  expires_at: string;
+  lines: ApprovalLine[];
+}
+
+export type Decision = "approve" | "reject";
+
+/** What happened after the owner decided. `message` is a sentence that is fine to show. */
+export interface DecisionResult {
+  decision: "approved" | "rejected";
+  posting: "posted" | "pending" | "refused" | "not_needed";
+  order_number: string | null;
+  message: string;
+}
+
 /** The server answered with an error. `message` is a sentence that is fine to show to the person. */
 export class ApiError extends Error {
   readonly status: number;
@@ -88,6 +123,16 @@ export class ApiClient {
 
   addSalesman(email: string): Promise<CreatedSalesman> {
     return this.request<CreatedSalesman>("POST", "/api/salesmen", { email });
+  }
+
+  /** The orders that wait for the owner (admin only). */
+  listApprovals(): Promise<PendingApproval[]> {
+    return this.request<PendingApproval[]>("GET", "/api/approvals");
+  }
+
+  /** Approve (the server sends the order to Tally) or reject. Pressing approve again retries a send that failed. */
+  decideApproval(id: string, decision: Decision): Promise<DecisionResult> {
+    return this.request<DecisionResult>("POST", `/api/approvals/${encodeURIComponent(id)}/decide`, { decision });
   }
 
   private async request<T>(method: string, path: string, body?: unknown): Promise<T> {

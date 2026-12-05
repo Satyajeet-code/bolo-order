@@ -3,6 +3,7 @@ A fake TallyPrime for tests: a transport that answers with the real responses sa
 Test helper, not a test.
 """
 
+import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -58,3 +59,56 @@ class FakeTally:
     def integration(self) -> TallyIntegration:
         client = httpx.AsyncClient(transport=httpx.MockTransport(self.handler))
         return TallyIntegration(request_id="test-request", client=client)
+
+
+class RememberingTally(FakeTally):
+    """
+    A Tally that keeps what it was sent. The first create of a number answers 'created'; the same number again is
+    refused (EXCEPTIONS=1, no reason), as the real Tally does. Once something is created, the order export holds it
+    (a copy of the saved order of Sharma with that number), so a lookup finds it.
+    """
+
+    def __init__(self, held_numbers: tuple[str, ...] = (), import_answer: str | None = None):
+        super().__init__([fixture("orders_one_live.xml")], import_answer=import_answer or fixture("import_created.xml"))
+        self.created: list[str] = list(held_numbers)
+        self.packets: dict[str, int] = {}  # the packets of the Parle-G line each created order was sent with
+        self.import_error: Exception | None = None  # when set, a create dies with it (Tally stops answering)
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and not self.down:
+            body = request.content.decode("utf-8")
+            if "<TALLYREQUEST>Import</TALLYREQUEST>" in body:
+                if self.import_error is not None:
+                    raise self.import_error
+                self.requests.append(body)
+                number = re.search(r"<VOUCHERNUMBER>([^<]*)</VOUCHERNUMBER>", body).group(1)
+                if number in self.created:
+                    return httpx.Response(200, text=fixture("import_duplicate.xml"))
+                if self.import_answers and "CREATED>1<" not in self.import_answers[0]:
+                    return httpx.Response(200, text=self.import_answers[0])  # a refusal with its reason
+                self.created.append(number)
+                self.packets[number] = int(re.search(r"<ACTUALQTY> (\d+) pkt</ACTUALQTY>", body).group(1))
+                return httpx.Response(200, text=self.import_answers[0])
+            if "<TYPE>Voucher</TYPE>" in body:
+                self.requests.append(body)
+                return httpx.Response(200, text=self.export())
+        return super().handler(request)
+
+    def export(self) -> str:
+        """
+        Tally's one live order of Sharma (number 1: Parle-G Carton, 1 packet, 10.00, so 4,990 of credit room is left),
+        and after it a copy of that order under each number created since (with the packets it was sent with), or held
+        from the start (with 1 packet, another shop's order that happens to use our number).
+        """
+        text = fixture("orders_one_live.xml")
+        start = text.index("<VOUCHER ")
+        end = text.index("</VOUCHER>", start) + len("</VOUCHER>")
+        block = text[start:end]
+        copies = "".join(
+            "\n"
+            + block.replace("<VOUCHERNUMBER>1</VOUCHERNUMBER>", f"<VOUCHERNUMBER>{number}</VOUCHERNUMBER>").replace(
+                " 1 pkt<", f" {self.packets.get(number, 1)} pkt<"
+            )
+            for number in self.created
+        )
+        return text[:end] + copies + text[end:]

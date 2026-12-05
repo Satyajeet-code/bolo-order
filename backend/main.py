@@ -11,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 import config  # loads backend/.env, so it must come before the logger is configured
 from database import db
+from routes.approval_routes import router as approval_router
 from routes.auth_routes import router as auth_router
 from routes.connector_routes import router as connector_router
 from routes.health_routes import router as health_router
@@ -84,6 +85,7 @@ app.add_middleware(
 app.include_router(health_router)
 app.include_router(auth_router)
 app.include_router(salesman_router)
+app.include_router(approval_router)
 app.include_router(voice_router)
 app.include_router(connector_router)
 

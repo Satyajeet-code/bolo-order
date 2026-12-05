@@ -29,6 +29,7 @@ import config
 from integrations.gemini_live import GeminiLiveIntegration
 from schemas.auth import UserResponse
 from schemas.voice import VoiceServerEvent
+from tools.approval_tools import request_approval_tool
 from tools.catalog_tools import find_product, find_shop
 from tools.credit_tools import check_credit
 from tools.order_tools import get_readback, post_order, remove_line, set_line, start_order
@@ -50,7 +51,8 @@ class VoiceSessionService:
     """
 
     # The functions the model may call. Five only read (get_readback also saves which sentence he heard); start_order,
-    # set_line and remove_line change the draft order; post_order is the only one that writes to Tally.
+    # set_line and remove_line change the draft order; post_order writes to Tally; request_approval holds an over-limit
+    # order for the owner and waits for him, so it is the one tool declared non-blocking (tools/approval_tools.py).
     TOOLS = (
         find_shop,
         find_product,
@@ -61,6 +63,7 @@ class VoiceSessionService:
         remove_line,
         get_readback,
         post_order,
+        request_approval_tool,
     )
 
     def __init__(self, request_id: str, runner_factory: Callable[[Agent], Any] | None = None):

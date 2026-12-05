@@ -19,7 +19,7 @@ import config
 from database import Database
 from schemas.order import PostOrderResult
 from services.order_service import OrderService
-from tests.tally_fakes import FakeTally, fixture
+from tests.tally_fakes import RememberingTally, fixture
 from tools import order_tools
 from tools.session_state import DISTRIBUTOR_ID_KEY, SALESMAN_ID_KEY
 from utils import circuit_breaker
@@ -46,52 +46,6 @@ needs_database = pytest.mark.skipif(not TEST_DATABASE_URL, reason="TEST_DATABASE
 @pytest.fixture(autouse=True)
 def fresh_breakers(monkeypatch):
     monkeypatch.setattr(circuit_breaker, "_BREAKERS", {})
-
-
-class RememberingTally(FakeTally):
-    """
-    A Tally that keeps what it was sent. The first create of a number answers 'created'; the same number again is
-    refused (EXCEPTIONS=1, no reason), as the real Tally does. Once something is created, the order export holds it
-    (a copy of the saved order of Sharma with that number), so a lookup finds it.
-    """
-
-    def __init__(self, held_numbers: tuple[str, ...] = (), import_answer: str | None = None):
-        super().__init__([fixture("orders_one_live.xml")], import_answer=import_answer or fixture("import_created.xml"))
-        self.created: list[str] = list(held_numbers)
-        self.import_error: Exception | None = None  # when set, a create dies with it (Tally stops answering)
-
-    def handler(self, request: httpx.Request) -> httpx.Response:
-        if request.method == "POST" and not self.down:
-            body = request.content.decode("utf-8")
-            if "<TALLYREQUEST>Import</TALLYREQUEST>" in body:
-                if self.import_error is not None:
-                    raise self.import_error
-                self.requests.append(body)
-                number = re.search(r"<VOUCHERNUMBER>([^<]*)</VOUCHERNUMBER>", body).group(1)
-                if number in self.created:
-                    return httpx.Response(200, text=fixture("import_duplicate.xml"))
-                if self.import_answers and "CREATED>1<" not in self.import_answers[0]:
-                    return httpx.Response(200, text=self.import_answers[0])  # a refusal with its reason
-                self.created.append(number)
-                return httpx.Response(200, text=self.import_answers[0])
-            if "<TYPE>Voucher</TYPE>" in body:
-                self.requests.append(body)
-                return httpx.Response(200, text=self.export())
-        return super().handler(request)
-
-    def export(self) -> str:
-        """The saved order of Sharma (Parle-G Carton, 1 packet) once per created number, or no order at all."""
-        if not self.created:
-            return fixture("orders_none.xml")
-        text = fixture("orders_one_live.xml")
-        start = text.index("<VOUCHER ")
-        end = text.index("</VOUCHER>", start) + len("</VOUCHER>")
-        block = text[start:end]
-        blocks = "\n".join(
-            block.replace("<VOUCHERNUMBER>1</VOUCHERNUMBER>", f"<VOUCHERNUMBER>{n}</VOUCHERNUMBER>")
-            for n in self.created
-        )
-        return text[:start] + blocks + text[end:]
 
 
 @pytest.fixture

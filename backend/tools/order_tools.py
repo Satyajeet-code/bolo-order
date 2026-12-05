@@ -16,6 +16,7 @@ from services.order_service import OrderService
 from tools.session_state import caller_from
 from tools.stock_tools import MAX_PACKETS
 from utils.errors import (
+    ApprovalPending,
     EmptyOrder,
     LineNotOnOrder,
     NeedsApproval,
@@ -41,7 +42,8 @@ async def start_order(shop_name: str, tool_context: ToolContext | None = None) -
     """
     Starts the order of this call for a shop. It saves a draft; nothing is sent to anyone. Calling it again in the same
     call returns the same draft. With another shop it moves the draft to that shop, unless the draft already has items
-    (the error "order_has_items"). The other order tools find the draft by themselves.
+    (the error "order_has_items"). While the call's order is held for the owner's decision it starts nothing (the
+    error "approval_pending"). The other order tools find the draft by themselves.
 
     "possible_duplicate" is true when the shop already has an order dated today in Tally, or another call started one
     in the last minutes. The draft is saved either way.
@@ -80,6 +82,8 @@ async def start_order(shop_name: str, tool_context: ToolContext | None = None) -
     except OrderHasItems:
         # Not an error of ours: the items were priced for the first shop. He must remove them or finish that order.
         return {"status": "error", "error_message": "order_has_items", "retryable": False}
+    except ApprovalPending:
+        return {"status": "error", "error_message": "approval_pending", "retryable": False}
     except OrderNotSaved:
         return {"status": "error", "error_message": "order_not_saved", "retryable": True}
     return {"status": "success", **result.model_dump(mode="json")}
@@ -177,7 +181,8 @@ async def post_order(tool_context: ToolContext | None = None) -> dict[str, Any]:
         {"status": "success", "order_number": ..., "order_total": ..., "line_count": ..., "already_posted": true |
         false} or {"status": "error", "error_message": ..., "retryable": ...}. The errors: "no_order_started",
         "order_is_empty", "not_read_back" (the order was not read back as it is now: it was never read back, or it
-        changed after), "needs_approval" (it does not fit the credit limit), "not_enough_stock", "tally_unreachable"
+        changed after), "needs_approval" (it does not fit the credit limit), "approval_pending" (the owner has not
+        decided yet), "not_enough_stock", "tally_unreachable"
         (Tally did not answer: the order is kept and is not posted yet; calling again finishes it), "tally_rejected"
         (Tally refused it: the order is closed), "tally_error" and "order_not_saved".
     """
@@ -202,6 +207,8 @@ async def post_order(tool_context: ToolContext | None = None) -> dict[str, Any]:
         return {"status": "error", "error_message": "not_read_back", "retryable": False}
     except NeedsApproval:
         return {"status": "error", "error_message": "needs_approval", "retryable": False}
+    except ApprovalPending:
+        return {"status": "error", "error_message": "approval_pending", "retryable": False}
     except NotEnoughStock:
         return {"status": "error", "error_message": "not_enough_stock", "retryable": False}
     except (TallyRejected, UnknownShop, UnknownProduct):

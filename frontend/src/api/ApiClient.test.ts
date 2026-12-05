@@ -69,6 +69,36 @@ describe("ApiClient", () => {
     await expect(setup(reply(500, {})).client.me()).rejects.toMatchObject({ status: 500 });
   });
 
+  it("lists the orders that wait for the owner with a plain GET", async () => {
+    const { fetchImpl, client } = setup(reply(200, [{ id: "a1", status: "pending", over_by: 410 }]));
+
+    const waiting = await client.listApprovals();
+
+    expect(waiting).toEqual([{ id: "a1", status: "pending", over_by: 410 }]);
+    expect(fetchImpl.mock.calls[0][0]).toBe("/api/approvals");
+    expect(fetchImpl.mock.calls[0][1]).toMatchObject({ method: "GET", body: undefined });
+  });
+
+  it("sends the owner's decision as JSON to the order's own address", async () => {
+    const answer = { decision: "approved", posting: "posted", order_number: "BO-1001", message: "Approved." };
+    const { fetchImpl, client } = setup(reply(200, answer));
+
+    const result = await client.decideApproval("a 1/2", "approve");
+
+    expect(result).toEqual(answer);
+    expect(fetchImpl.mock.calls[0][0]).toBe("/api/approvals/a%201%2F2/decide"); // the id can never change the path
+    expect(fetchImpl.mock.calls[0][1]).toMatchObject({ method: "POST", body: JSON.stringify({ decision: "approve" }) });
+  });
+
+  it("shows the server's sentence when an approval was already decided", async () => {
+    const { client } = setup(reply(409, { detail: "This approval was already decided or has expired." }));
+
+    await expect(client.decideApproval("a1", "reject")).rejects.toMatchObject({
+      status: 409,
+      message: "This approval was already decided or has expired.",
+    });
+  });
+
   it("a 204 answer has no body", async () => {
     await expect(setup(reply(204)).client.logout()).resolves.toBeUndefined();
   });
