@@ -48,6 +48,23 @@ class TooManyLines(Exception):
     """The draft already has the most products one order may have."""
 
 
+class NotReadBack(Exception):
+    """The order as it is now was not read back to the salesman: it was never read back, or it changed after the
+    read-back. An order is posted only after the sentence of exactly this order was given to him."""
+
+
+class NeedsApproval(Exception):
+    """The order does not fit in the shop's credit limit, so only the owner may let it through."""
+
+
+class NotEnoughStock(Exception):
+    """A product of the order is no longer available in the packets the order has (stock changed since it was set)."""
+
+
+class TallyRejected(Exception):
+    """Tally refused the order and said why (a shop or a product it does not have). It was not created."""
+
+
 class OrderNotSaved(Exception):
     """The order could not be written to the database (it did not answer in time, or refused). Nothing was saved."""
 

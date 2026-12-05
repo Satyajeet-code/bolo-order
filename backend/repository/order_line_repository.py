@@ -73,9 +73,12 @@ class OrderLineRepository(BaseRepository):
         )
 
     async def list_lines(self, order_id: UUID) -> list[asyncpg.Record]:
-        """The products of the order (item_name, unit, packets, line_total), in the order they were added."""
+        """The products of the order (name, unit, packets, unit_price, line_total), in the order they were added."""
         return await self.fetch_all(
-            "SELECT item_name, unit, packets, line_total FROM order_lines WHERE order_id = $1 ORDER BY created_at, id",
+            """
+            SELECT item_name, unit, packets, unit_price, line_total FROM order_lines
+            WHERE order_id = $1 ORDER BY created_at, id
+            """,
             order_id,
         )
 

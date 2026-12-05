@@ -8,6 +8,8 @@ Short Hinglish, written in Roman letters, so the same text reads well in the tra
 It holds the shop, each product with its packets, and the total. It names order contents: never log it.
 """
 
+import hashlib
+
 from schemas.order import ReadBackLine
 
 # What Tally calls a unit, in the word that is said aloud. Any other unit is said as Tally has it.
@@ -18,6 +20,15 @@ def rupees_in_words(amount: float) -> str:
     """5640.0 -> '5640 rupaye'; 5640.5 -> '5640 rupaye 50 paise'. No separators, so it is spoken plainly."""
     rupees, paise = divmod(round(amount * 100), 100)
     return f"{rupees} rupaye" if paise == 0 else f"{rupees} rupaye {paise} paise"
+
+
+def readback_signature(readback_text: str) -> str:
+    """
+    What identifies a read-back sentence (its SHA-256). It is saved when the sentence is given to the salesman, and an
+    order is posted only when the sentence of the order as it is now has the same signature: the order that goes to
+    Tally is exactly the one he heard. The sentence holds the shop, every product with its packets, and the total.
+    """
+    return hashlib.sha256(readback_text.encode("utf-8")).hexdigest()
 
 
 def build_readback(shop_name: str, lines: list[ReadBackLine], order_total: float) -> str:

@@ -70,6 +70,22 @@ class ReadBackResult(BaseModel):
     line_count: int
 
 
+class PostOrderResult(BaseModel):
+    """
+    The order that is now in Tally.
+
+    order_number     Tally's voucher number, made by code (for example BO-1001): the only number the model may say
+    order_total      the total of the order, to the paisa
+    line_count       how many different products the order has
+    already_posted   True when this call had already posted this order (the same number comes back; nothing was sent)
+    """
+
+    order_number: str
+    order_total: float
+    line_count: int
+    already_posted: bool
+
+
 class StartOrderResult(BaseModel):
     """
     The draft that was started.

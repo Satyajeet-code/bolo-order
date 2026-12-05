@@ -64,21 +64,87 @@ class OrderRepository(BaseRepository):
             salesman_id,
         )
 
-    async def read_open_draft(self, distributor_id: UUID, salesman_id: UUID, session_id: UUID) -> asyncpg.Record | None:
+    async def read_open_draft(
+        self, distributor_id: UUID, salesman_id: UUID, session_id: UUID, for_update: bool = False
+    ) -> asyncpg.Record | None:
         """
         This call's draft (id and shop_name), or None when the call has none. FOR SHARE: a change of the draft's items
         that is under way finishes first, so what is read afterwards in the same transaction is one consistent order.
+        With for_update the draft is locked for writing instead (the read-back saves its signature on it).
         """
+        lock = "FOR UPDATE" if for_update else "FOR SHARE"  # one of two fixed words, never request data
         return await self.fetch_one(
-            """
+            f"""
             SELECT id, shop_name FROM orders
             WHERE session_id = $1 AND distributor_id = $2 AND salesman_id = $3 AND status = 'draft'
-            FOR SHARE
+            {lock}
             """,
             session_id,
             distributor_id,
             salesman_id,
         )
+
+    async def set_readback_signature(self, order_id: UUID, signature: str) -> None:
+        """Remembers which read-back sentence the salesman last heard for this draft (the caller holds its lock)."""
+        await self.execute("UPDATE orders SET readback_signature = $2 WHERE id = $1", order_id, signature)
+
+    async def lock_order_to_post(
+        self, distributor_id: UUID, salesman_id: UUID, session_id: UUID
+    ) -> asyncpg.Record | None:
+        """
+        The call's latest order that can still be posted or that was posted (draft, approved, posting, posted), locked
+        until the transaction ends, or None when the call has none. A second post_order for the same order waits here
+        and then finds it already posting or posted. The distribution and the salesman are part of the match.
+        """
+        return await self.fetch_one(
+            """
+            SELECT id, shop_name, status, number, readback_signature FROM orders
+            WHERE session_id = $1 AND distributor_id = $2 AND salesman_id = $3
+              AND status IN ('draft', 'approved', 'posting', 'posted')
+            ORDER BY created_at DESC, id DESC
+            LIMIT 1
+            FOR UPDATE
+            """,
+            session_id,
+            distributor_id,
+            salesman_id,
+        )
+
+    async def start_posting(self, order_id: UUID, number: str) -> str | None:
+        """
+        Moves a draft or approved order to 'posting', giving it `number` when it has none yet (an order that already
+        has one keeps it). Returns the order's number, or None when the order is no longer a draft or approved one.
+        """
+        return await self.fetch_value(
+            """
+            UPDATE orders SET status = 'posting', number = COALESCE(number, $2)
+            WHERE id = $1 AND status IN ('draft', 'approved')
+            RETURNING number
+            """,
+            order_id,
+            number,
+        )
+
+    async def replace_number(self, order_id: UUID, number: str) -> None:
+        """Gives a posting order another number, because Tally already holds the first one for another order."""
+        await self.execute("UPDATE orders SET number = $2 WHERE id = $1 AND status = 'posting'", order_id, number)
+
+    async def mark_posted(self, order_id: UUID, master_id: str | None) -> bool:
+        """The order is in Tally. False when it was not 'posting' (nothing is changed then)."""
+        status = await self.fetch_value(
+            """
+            UPDATE orders SET status = 'posted', posted_at = now(), tally_master_id = $2
+            WHERE id = $1 AND status = 'posting'
+            RETURNING status
+            """,
+            order_id,
+            master_id,
+        )
+        return status is not None
+
+    async def mark_failed(self, order_id: UUID) -> None:
+        """Tally refused the order for good (it said why): the order is closed and nothing was created."""
+        await self.execute("UPDATE orders SET status = 'failed' WHERE id = $1 AND status = 'posting'", order_id)
 
     async def count_other_alive_orders(
         self, distributor_id: UUID, shop_name: str, session_id: UUID, within_minutes: int
