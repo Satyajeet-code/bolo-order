@@ -80,3 +80,19 @@ CONNECTOR_KEY_MIN_LENGTH = 32
 # long the voice call waits for him); APPROVAL_POLL_SECONDS is how often the waiting call looks at the decision.
 APPROVAL_WAIT_SECONDS = _int("APPROVAL_WAIT_SECONDS", 600)
 APPROVAL_POLL_SECONDS = _int("APPROVAL_POLL_SECONDS", 2)
+
+# --- WhatsApp (B) ---
+# The order confirmation to the retailer goes through the waauto gateway (https://waauto.qd.je), which sends it over
+# Meta's WhatsApp Business Platform. WAAUTO_API_KEY is secret: never log it, never commit it.
+# A template is addressed by name AND language code, and both must match the approved template exactly. The Hindi
+# and English templates have different names.
+# WHATSAPP_RECIPIENT_OVERRIDE (+country code, digits only after it): when set, EVERY confirmation goes to this number
+# instead of the shop's own. For the prototype demo only. It stays in .env (a phone number is never committed).
+WAAUTO_BASE_URL = os.environ.get("WAAUTO_BASE_URL", "https://waauto.qd.je/api/v1")
+WAAUTO_API_KEY = os.environ.get("WAAUTO_API_KEY", "")
+WHATSAPP_TEMPLATE_NAME_EN = os.environ.get("WHATSAPP_TEMPLATE_NAME_EN", "order_cmf_bolo")
+WHATSAPP_TEMPLATE_NAME_HI = os.environ.get("WHATSAPP_TEMPLATE_NAME_HI", "hi_cmf_bolo_order")
+WHATSAPP_LANGUAGE_CODE_EN = os.environ.get("WHATSAPP_LANGUAGE_CODE_EN", "en")
+WHATSAPP_LANGUAGE_CODE_HI = os.environ.get("WHATSAPP_LANGUAGE_CODE_HI", "hi")
+WHATSAPP_RECIPIENT_OVERRIDE = os.environ.get("WHATSAPP_RECIPIENT_OVERRIDE", "").strip()
+WHATSAPP_TIMEOUT_SECONDS = _int("WHATSAPP_TIMEOUT_SECONDS", 10)
