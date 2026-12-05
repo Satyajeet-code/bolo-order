@@ -1,0 +1,41 @@
+"""
+The read-back sentence.
+
+The sentence the voice agent says to the salesman to check the order before it goes on. It is built here, by code, from
+the saved draft: the model says it word for word and never words the items, the quantities or the total itself.
+
+Short Hinglish, written in Roman letters, so the same text reads well in the transcript and sounds right when spoken.
+It holds the shop, each product with its packets, and the total. It names order contents: never log it.
+"""
+
+from schemas.order import ReadBackLine
+
+# What Tally calls a unit, in the word that is said aloud. Any other unit is said as Tally has it.
+SPOKEN_UNITS = {"pkt": "packet", "pkts": "packet"}
+
+
+def rupees_in_words(amount: float) -> str:
+    """5640.0 -> '5640 rupaye'; 5640.5 -> '5640 rupaye 50 paise'. No separators, so it is spoken plainly."""
+    rupees, paise = divmod(round(amount * 100), 100)
+    return f"{rupees} rupaye" if paise == 0 else f"{rupees} rupaye {paise} paise"
+
+
+def build_readback(shop_name: str, lines: list[ReadBackLine], order_total: float) -> str:
+    """
+    The sentence for an order, for example:
+    "Sharma General Store ke liye: Parle-G Carton 10 packet, Surf Excel 2 packet. Total 5640 rupaye. Sab theek hai?"
+
+    Args:
+        shop_name: The shop, as Tally has it
+        lines: The products, in the order they were added; at least one
+        order_total: The total of the order, computed by code
+
+    Raises:
+        ValueError: there are no lines (an empty order is never read back)
+    """
+    if not lines:
+        raise ValueError("an empty order cannot be read back")
+    items = ", ".join(
+        f"{line.item_name} {line.packets} {SPOKEN_UNITS.get(line.unit.casefold(), line.unit)}" for line in lines
+    )
+    return f"{shop_name} ke liye: {items}. Total {rupees_in_words(order_total)}. Sab theek hai?"

@@ -27,41 +27,32 @@ MAX_SPOKEN_NAME_LENGTH = 100
 
 async def find_shop(spoken_name: str, tool_context: ToolContext | None = None) -> dict[str, Any]:
     """
-    Finds the shop the salesman means among the distributor's customers.
-
-    Call this as soon as the salesman says which shop the order is for. Pass only the shop name as he said it, without
-    the order. Act on the "decision" in the result:
-    - "accept": this is the shop. Use the one name in "candidates" exactly as it is written.
-    - "ask": ask the salesman which one he means, reading out the names in "candidates" (best first).
-    - "retry": no shop is close to that. Ask him to say the shop name again.
+    Matches a spoken shop name against the distributor's customers in Tally.
 
     Args:
-        spoken_name: The shop name as the salesman said it, for example "sharma general store".
+        spoken_name: Only the shop name as the salesman said it, for example "sharma general store".
 
     Returns:
         {"status": "success", "decision": "accept" | "ask" | "retry", "candidates": [{"name": ..., "score": ...}]}
-        or {"status": "error", "error_message": ..., "retryable": ...}.
+        or {"status": "error", "error_message": ..., "retryable": ...}. "accept" has one candidate, the shop. "ask"
+        has up to three possible shops, best first. "retry" has none. Candidate names are exactly as Tally has them.
     """
     return await _find("shop", spoken_name, tool_context)
 
 
 async def find_product(spoken_name: str, tool_context: ToolContext | None = None) -> dict[str, Any]:
     """
-    Finds the product the salesman means among the distributor's products.
-
-    Call this for each item the salesman names. Pass only the product name as he said it (include the size if he said
-    it, such as "1 kilo" or "500 gram"), without the quantity. Act on the "decision" in the result:
-    - "accept": this is the product. Use the one name in "candidates" exactly as it is written.
-    - "ask": ask which one he means, reading out the names in "candidates" (best first), for example the sizes.
-    - "retry": no product is close to that. Ask him to say the product name again.
-    Each candidate has the "unit" the product is counted in.
+    Matches a spoken product name against the products (stock items) in Tally. Finding a product says nothing about
+    its stock.
 
     Args:
-        spoken_name: The product name as the salesman said it, for example "surf excel 1 kilo".
+        spoken_name: Only the product name as the salesman said it, with the size if he said one ("surf excel 1 kilo"),
+            without the quantity.
 
     Returns:
-        {"status": "success", "decision": ..., "candidates": [{"name": ..., "unit": ..., "score": ...}]}
-        or {"status": "error", "error_message": ..., "retryable": ...}.
+        {"status": "success", "decision": "accept" | "ask" | "retry", "candidates": [{"name": ..., "unit": ...,
+        "score": ...}]} or {"status": "error", "error_message": ..., "retryable": ...}. The decisions are as for
+        find_shop. "unit" is what the product is counted in.
     """
     return await _find("product", spoken_name, tool_context)
 

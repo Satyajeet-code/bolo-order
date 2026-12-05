@@ -85,6 +85,42 @@ def test_a_weak_match_is_asked_not_accepted():
     assert decided("varma", SHOPS) == ("ask", ["Verma Traders"])
 
 
+@pytest.mark.parametrize(
+    ("spoken", "shop"),
+    [
+        (
+            "woh sharma general store ke liye order karna tha",
+            "Sharma General Store",
+        ),  # the phrase that failed in a call
+        ("yaar mujhe sharma general store ka order lena hai", "Sharma General Store"),
+        ("sharma general store ji ka dukan", "Sharma General Store"),
+        ("ok to verma traders ko order do", "Verma Traders"),
+    ],
+)
+def test_words_around_a_name_that_are_only_talk_do_not_stop_the_match(spoken, shop):
+    assert decided(spoken, SHOPS) == ("accept", [shop])
+
+
+def test_the_same_filler_words_around_a_product_do_not_stop_the_match():
+    assert decided("woh parle g carton ke liye", PRODUCTS) == ("accept", ["Parle-G Carton"])
+    assert decided("surf excel 1 kilo wala", PRODUCTS) == ("accept", ["Surf Excel Easy Wash 1 Kg"])
+
+
+def test_a_different_name_is_not_hidden_by_the_filler_words_being_ignored():
+    """Only talk is ignored. An unknown name, or a wrong size, still lowers the score as before."""
+    assert decided("gupta general store ke liye order karna tha", SHOPS)[0] != "accept"
+    assert decided("surf excel 2 kg ke liye", PRODUCTS)[0] != "accept"  # 2 kg is not 1 kg, and not 500 g
+
+
+def test_a_filler_word_that_is_part_of_a_name_is_kept():
+    names = [("Ji Traders", None), ("Sharma Traders", None)]
+    assert decided("ji traders", names) == ("accept", ["Ji Traders"])
+
+
+def test_only_filler_words_mean_retry():
+    assert match_name("woh yaar ke liye", SHOPS).decision == "retry"
+
+
 @pytest.mark.parametrize("spoken", ["biscuit", "xyz", "", "   ", "!!!"])
 def test_nothing_close_means_retry(spoken):
     assert match_name(spoken, PRODUCTS).decision == "retry"

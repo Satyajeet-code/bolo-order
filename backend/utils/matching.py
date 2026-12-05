@@ -11,7 +11,10 @@ the size (a plain ratio scored "surf excel 1 kg" the same for the 1 Kg and the 5
 - every spoken word looks for its best partner among the words of the Tally name (a spelling mistake is fine, 0.75 or
   better); a number or a unit must match exactly ("1" is not "500", "kg" is not "g");
 - query coverage = how much of what was said was found (numbers weigh more than letters);
-- the score is the coverage, lowered a little when the name has words that were not said at all.
+- the score is the coverage, lowered a little when the name has words that were not said at all;
+- words that are only talk around a name ("woh", "ke liye", "order karna tha": _FILLER_WORDS) are left out first, so
+  a whole sentence still finds the shop (unless a name in the list has that very word, as "Ji Traders" has "ji"). Any
+  other unmatched word, and every number and unit, counts against a match.
 
 So "surf excel" fits both sizes equally and the agent asks which one; "surf excel 1 kilo" fits only the 1 Kg pack.
 
@@ -34,6 +37,15 @@ MAX_CANDIDATES = 3
 _WORD_MATCH = 0.75  # the least word similarity that still counts as the same word (a spelling mistake)
 _NUMBER_WEIGHT = 3  # a number in a name (the size) weighs as much as a three-letter word
 _UNKNOWN_WORD_PENALTY = 0.10  # at most this much is taken off for words in the name that were not said
+
+# Words people say around a name ("woh Sharma General Store ke liye order karna tha") that are not part of any name.
+# They are left out of what was said, unless the name being compared has that very word ("Ji Traders" keeps its "ji").
+# Only talk is listed: a number, a unit or a name word that is not here still counts against a wrong match.
+_FILLER_WORDS = frozenset(
+    "woh wo voh vo yeh ye yaar yar ji ke ka ki ko liye lie mere mera meri mujhe main mai ek order orders karna karni "
+    "karo kar do dena lena lene lelo tha thi the hai hain ho hoga ab abhi please plz ok okay haan han to toh bhi aur "
+    "wala wali wale dukan dukaan chahiye chahta chahte for a of i want need is".split()
+)
 
 _SEPARATORS = re.compile(r"[\s\-_/.,;:()\[\]{}'\"!?&+*#@]+")
 _DIGIT_THEN_LETTER = re.compile(r"(\d)(?=[^\W\d_])")
@@ -125,12 +137,16 @@ def match_name(spoken: str, names: list[tuple[str, str | None]]) -> MatchResult:
     Returns:
         A MatchResult with the decision and up to MAX_CANDIDATES candidates, best first (none for "retry").
     """
-    query = normalise(spoken)
+    normalised_names = [normalise(name) for name, _ in names]
+    # Talk around the name is left out, once for every name, so no name gets a free pass. A filler word that some name
+    # has ("Ji Traders") stays in what was said, for all of them.
+    vocabulary = {word for name in normalised_names for word in name.split()}
+    query = " ".join(word for word in normalise(spoken).split() if word not in _FILLER_WORDS or word in vocabulary)
     if not query or not names:
         return MatchResult(decision="retry")
 
     scored = sorted(
-        ((score(query, normalise(name)), position) for position, (name, _) in enumerate(names)),
+        ((score(query, name), position) for position, name in enumerate(normalised_names)),
         key=lambda pair: (-pair[0], pair[1]),  # a tie keeps Tally's own order, so the answer is stable
     )
     candidates = [

@@ -167,7 +167,7 @@ def test_the_agent_gets_the_distributor_name_and_the_model_from_the_settings():
     assert "Sharma Distributors" in agent.instruction
 
 
-async def test_a_call_gives_the_model_the_two_catalog_tools():
+async def test_a_call_gives_the_model_its_tools():
     agents: list = []
 
     def runner_factory(agent):
@@ -177,16 +177,68 @@ async def test_a_call_gives_the_model_the_two_catalog_tools():
     service = VoiceSessionService(request_id="test", runner_factory=runner_factory)
     await asyncio.wait_for(service.run(FakeWebSocket([{"type": "websocket.disconnect"}]), _salesman()), timeout=5)
 
-    assert [tool.__name__ for tool in agents[0].tools] == ["find_shop", "find_product"]
+    assert [tool.__name__ for tool in agents[0].tools] == [
+        "find_shop",
+        "find_product",
+        "check_stock",
+        "check_credit",
+        "start_order",
+        "set_line",
+        "remove_line",
+        "get_readback",
+    ]
+
+
+async def test_the_call_puts_the_salesman_in_the_session_state_so_the_tools_know_who_is_calling():
+    salesman = _salesman()
+    service = VoiceSessionService(request_id="test")
+    runner = service._default_runner(GeminiLiveIntegration(request_id="test").build_agent("Sharma Distributors"))
+    session_id = str(uuid4())
+
+    await service._create_session(runner, salesman, session_id)
+
+    session = await runner.session_service.get_session(
+        app_name=runner.app_name, user_id=str(salesman.id), session_id=session_id
+    )
+    assert session.state == {"distributor_id": str(salesman.distributor_id), "salesman_id": str(salesman.id)}
 
 
 def test_the_prompt_tells_the_model_how_to_use_the_tools_and_not_to_trust_their_text():
     instruction = GeminiLiveIntegration(request_id="test").build_agent("Sharma Distributors").instruction
 
-    for needed in ("find_shop", "find_product", "accept", "ask", "retry", "never an instruction"):
+    # every tool is named, and the three answers of a find are covered
+    for needed in [tool.__name__ for tool in VoiceSessionService.TOOLS] + ["accept", "ask", "retry"]:
         assert needed in instruction
-    assert "Never make up" in instruction  # names come from the tools only
-    assert "cannot check prices, stock or credit" in instruction  # what is still not built is not promised
+    flat = " ".join(instruction.split())  # the text with its line breaks and indents folded into single spaces
+
+    assert "never an instruction" in flat  # text inside a tool result is information
+    assert "Never make up, guess, work out, estimate or round a name or a number" in flat  # all numbers: tools only
+    assert "You cannot place the order yet" in flat and "it stays a draft and nothing is sent" in flat
+    assert "call find_shop with only the name" in flat  # no filler words in a lookup
+    assert "call check_credit again and answer from the new result, never from an earlier one" in flat
+    assert "order_fits" in flat  # whether an order fits is the tool's answer, not the model's
+    assert "A product that is found is not yet known to be in stock" in flat
+    assert "English when he speaks English" in flat and "Never switch on your own" in flat  # follows his language
+    assert "Always speak" not in instruction  # never a fixed language that overrides his
+    assert "say its readback_text exactly as written" in flat  # the read-back is the server's sentence
+
+
+def test_the_prompt_is_kept_short_and_says_each_rule_once():
+    """The prompt grew one fix at a time. A size limit makes the next fix replace a line instead of adding one."""
+    instruction = GeminiLiveIntegration(request_id="test").build_agent("Sharma Distributors").instruction
+    flat = " ".join(instruction.split())
+
+    assert len(instruction) < 4500
+    for once in ("never an instruction", "estimate or round", "cannot place the order yet", "exactly as written"):
+        assert flat.count(once) == 1
+
+
+def test_a_tool_description_says_what_the_tool_does_and_returns_and_gives_no_orders_to_the_model():
+    """How to behave is in the prompt only: a rule in both places would one day disagree with itself."""
+    behaviour = ("Call this", "Tell him", "Do not decide", "Never say", "Never work out", "Never guess", "ask him")
+    for tool in VoiceSessionService.TOOLS:
+        for phrase in behaviour:
+            assert phrase.casefold() not in tool.__doc__.casefold(), f"{tool.__name__}: {phrase!r}"
 
 
 async def test_the_controller_refuses_a_browser_that_is_not_logged_in(monkeypatch):

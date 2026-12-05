@@ -14,7 +14,7 @@ import httpx
 import pytest
 
 from integrations.tally import BREAKER_FAILURE_THRESHOLD, BREAKER_NAME, TallyIntegration
-from schemas.tally import TallyOrderDraft, TallyOrderLine
+from schemas.tally import TallyOrderDraft, TallyOrderLine, TallyStandardPrice, TallyStockItem
 from tests.tally_fakes import FakeTally, fixture
 from utils import circuit_breaker
 from utils.errors import TallyResponseError, TallyUnavailableError
@@ -96,6 +96,12 @@ async def test_pending_quantities_skip_the_cancelled_order():
     assert pending == {"Parle-G Carton": 1.0}
 
 
+async def test_pending_amounts_are_the_live_orders_value_per_customer_and_skip_the_cancelled_order():
+    """The live order is 1 pkt at 10.00; the cancelled ones are blank in Tally and must add nothing."""
+    amounts = await FakeTally([fixture("orders_live_and_cancelled.xml")]).integration().pending_amounts()
+    assert amounts == {"Sharma General Store": 10.0}
+
+
 async def test_stock_items_are_read_with_the_leading_space_in_the_quantity():
     items = await FakeTally([fixture("orders_none.xml")]).integration().get_stock_items()
     by_name = {item.name: item for item in items}
@@ -105,15 +111,59 @@ async def test_stock_items_are_read_with_the_leading_space_in_the_quantity():
 
 
 async def test_the_nameless_entry_at_the_start_of_tallys_exports_is_not_an_item_or_a_ledger():
-    """The real exports start with an entry whose NAME is empty (it is in the fixtures)."""
+    """The first real captures start with an entry whose NAME is empty (kept as fixtures)."""
+    stock, ledgers = "stock_items_with_nameless_entry.xml", "ledgers_with_nameless_entry.xml"
     tally = FakeTally([fixture("orders_none.xml")])
-    assert 'NAME=""' in fixture("stock_items.xml") and 'NAME=""' in fixture("ledgers.xml")
+    tally.stock_fixture, tally.ledger_fixture = stock, ledgers
+    assert 'NAME=""' in fixture(stock) and 'NAME=""' in fixture(ledgers)
     assert sorted(i.name for i in await tally.integration().get_stock_items()) == [
         "Parle-G Carton",
         "Surf Excel Easy Wash 1 Kg",
         "Surf Excel Easy Wash 500g",
     ]
     assert all(ledger.name for ledger in await tally.integration().get_ledger_balances())
+
+
+async def test_the_credit_limit_is_read_as_a_positive_amount_and_is_none_when_empty():
+    """Tally writes Sharma's limit as -45000.00; the other ledgers have the field empty."""
+    ledgers = await FakeTally([fixture("orders_none.xml")]).integration().get_ledger_balances()
+    by_name = {ledger.name: ledger for ledger in ledgers}
+    assert by_name["Sharma General Store"].credit_limit == 45000.0
+    assert by_name["Cash"].credit_limit is None
+
+
+async def test_selling_prices_are_read_with_their_dates():
+    items = await FakeTally([fixture("orders_none.xml")]).integration().get_stock_items()
+    by_name = {item.name: item for item in items}
+    parle = by_name["Parle-G Carton"]
+    assert [(p.applicable_from, p.rate) for p in parle.selling_prices] == [(date(2026, 4, 1), 540.0)]
+    assert by_name["Surf Excel Easy Wash 1 Kg"].selling_rate_on(date(2026, 12, 5)) == 120.0
+    assert by_name["Surf Excel Easy Wash 500g"].selling_rate_on(date(2026, 12, 5)) == 65.0
+
+
+def test_the_price_in_force_is_the_latest_entry_not_after_the_day_and_never_a_guess():
+    item = TallyStockItem(
+        name="X",
+        unit="pkt",
+        quantity=1,
+        selling_prices=[
+            TallyStandardPrice(applicable_from=date(2026, 8, 1), rate=60.0),
+            TallyStandardPrice(applicable_from=date(2026, 4, 1), rate=50.0),
+        ],
+    )
+    assert item.selling_rate_on(date(2026, 3, 31)) is None  # before the first entry: no price
+    assert item.selling_rate_on(date(2026, 4, 1)) == 50.0  # an entry applies from its own date
+    assert item.selling_rate_on(date(2026, 7, 31)) == 50.0
+    assert item.selling_rate_on(date(2026, 8, 1)) == 60.0
+    assert TallyStockItem(name="Y", unit="pkt", quantity=1).selling_rate_on(date(2026, 8, 1)) is None
+
+
+async def test_the_masters_are_fetched_with_the_credit_limit_and_the_price_fields():
+    tally = FakeTally([fixture("orders_none.xml")])
+    await tally.integration().get_ledger_balances()
+    await tally.integration().get_stock_items()
+    assert "CreditLimit" in tally.requests[0]
+    assert "StandardPriceList.Date" in tally.requests[1] and "StandardPriceList.Rate" in tally.requests[1]
 
 
 async def test_a_debit_balance_is_positive_money_owed():
