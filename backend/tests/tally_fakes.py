@@ -20,6 +20,12 @@ def fixture(name: str) -> str:
 class FakeTally:
     """Answers the way TallyPrime does. Voucher exports are served in turn from order_exports (the last one repeats)."""
 
+    # The master exports it serves; a test may point these at the older captures that have a nameless first entry.
+    stock_fixture = "stock_items.xml"
+    ledger_fixture = "ledgers.xml"
+    ledger_text: str | None = None  # when set, served instead of the ledger fixture (a test's changed copy)
+    stock_text: str | None = None  # the same for the stock items
+
     def __init__(self, order_exports: list[str], import_answer: str | None = None):
         self.order_exports = list(order_exports)
         self.import_answers = [import_answer] if import_answer else []
@@ -41,9 +47,9 @@ class FakeTally:
             export = self.order_exports.pop(0) if len(self.order_exports) > 1 else self.order_exports[0]
             return httpx.Response(200, text=export)
         if "<TYPE>StockItem</TYPE>" in body:
-            return httpx.Response(200, text=fixture("stock_items.xml"))
+            return httpx.Response(200, text=self.stock_text or fixture(self.stock_fixture))
         if "<TYPE>Ledger</TYPE>" in body:
-            return httpx.Response(200, text=fixture("ledgers.xml"))
+            return httpx.Response(200, text=self.ledger_text or fixture(self.ledger_fixture))
         return httpx.Response(404)
 
     def imports(self) -> list[str]:

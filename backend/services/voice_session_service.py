@@ -5,8 +5,11 @@ One voice call between a salesman's browser and the Gemini Live agent, through A
 - upload: the browser's microphone chunks go into ADK's LiveRequestQueue;
 - download: the model's audio and the transcript of both sides go back to the browser.
 
-Nothing is saved. The model has two read-only tools (find_shop, find_product, in tools/catalog_tools.py); they read
-Tally on demand. The call never holds a database connection.
+The model has four tools that read Tally on demand (find_shop and find_product in tools/catalog_tools.py, check_stock
+in tools/stock_tools.py, check_credit in tools/credit_tools.py), and four in tools/order_tools.py: start_order,
+set_line and remove_line change the draft order of the call, get_readback reads it back. The call itself never holds a
+database connection: a tool borrows one for its own short write. Nothing from the conversation (transcript, audio) is
+saved.
 Transcripts and audio are personal data: never logged.
 """
 
@@ -27,6 +30,10 @@ from integrations.gemini_live import GeminiLiveIntegration
 from schemas.auth import UserResponse
 from schemas.voice import VoiceServerEvent
 from tools.catalog_tools import find_product, find_shop
+from tools.credit_tools import check_credit
+from tools.order_tools import get_readback, remove_line, set_line, start_order
+from tools.session_state import DISTRIBUTOR_ID_KEY, SALESMAN_ID_KEY
+from tools.stock_tools import check_stock
 from utils.helpers import safe_exc_info
 from utils.logger import AppLogger
 
@@ -42,8 +49,9 @@ class VoiceSessionService:
         integration: Builds the ADK agent and the Live session settings
     """
 
-    # The functions the model may call. Each tool is read-only so far: nothing is saved or sent from a call.
-    TOOLS = (find_shop, find_product)
+    # The functions the model may call. Five only read; start_order, set_line and remove_line change the draft order
+    # (nothing goes to Tally).
+    TOOLS = (find_shop, find_product, check_stock, check_credit, start_order, set_line, remove_line, get_readback)
 
     def __init__(self, request_id: str, runner_factory: Callable[[Agent], Any] | None = None):
         """
@@ -68,6 +76,7 @@ class VoiceSessionService:
         logger.info("request_id: '%s' Voice call started (session_id: %s)", self.request_id, session_id)
         queue = LiveRequestQueue()
         runner = self._runner_factory(self.integration.build_agent(salesman.distributor_name, tools=self.TOOLS))
+        await self._create_session(runner, salesman, session_id)
 
         upload = asyncio.create_task(self._upload(websocket, queue))
         download = asyncio.create_task(self._download(websocket, runner, queue, str(salesman.id), session_id))
@@ -87,6 +96,23 @@ class VoiceSessionService:
                     exc_info=safe_exc_info(error),
                 )
         logger.info("request_id: '%s' Voice call ended (session_id: %s)", self.request_id, session_id)
+
+    @staticmethod
+    async def _create_session(runner: Any, salesman: UserResponse, session_id: str) -> None:
+        """
+        Makes ADK's session for this call with the salesman's ids in its state, so a tool knows who is calling
+        (tools/session_state.py). They come from the login, never from the model. A fake runner without a session
+        service (tests) is left alone.
+        """
+        session_service = getattr(runner, "session_service", None)
+        if session_service is None:
+            return
+        await session_service.create_session(
+            app_name=runner.app_name,
+            user_id=str(salesman.id),
+            session_id=session_id,
+            state={DISTRIBUTOR_ID_KEY: str(salesman.distributor_id), SALESMAN_ID_KEY: str(salesman.id)},
+        )
 
     @staticmethod
     async def _upload(websocket: WebSocket, queue: LiveRequestQueue) -> None:

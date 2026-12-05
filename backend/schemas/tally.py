@@ -79,21 +79,38 @@ class TallyOrder(BaseModel):
     lines: list[TallyOrderedItem] = []
 
 
+class TallyStandardPrice(BaseModel):
+    """One entry of an item's Standard Selling Price list: the rate that applies from a date (until a later entry)."""
+
+    applicable_from: date
+    rate: float
+
+
 class TallyStockItem(BaseModel):
-    """A stock item's closing stock. Pending orders are NOT subtracted: Tally does not do that, our code does."""
+    """A stock item's closing stock and its selling prices. Pending orders are NOT subtracted from the quantity: Tally
+    does not do that, our code does."""
 
     name: str
     unit: str
     quantity: float
+    selling_prices: list[TallyStandardPrice] = []
+
+    def selling_rate_on(self, day: date) -> float | None:
+        """The Standard Selling Price in force on this day: the entry with the latest date that is not after it.
+        None when the item has no price yet on that day (nothing is guessed)."""
+        in_force = [price for price in self.selling_prices if price.applicable_from <= day]
+        return max(in_force, key=lambda price: price.applicable_from).rate if in_force else None
 
 
 class TallyLedgerBalance(BaseModel):
-    """A ledger's closing balance. balance_due is positive when the customer owes money (a debit); Tally itself writes
-    debits as negative numbers."""
+    """A ledger's closing balance and credit limit. balance_due is positive when the customer owes money (a debit);
+    Tally itself writes debits as negative numbers, and the credit limit the same way (-45000.00 is a limit of 45,000).
+    credit_limit is None when the ledger has no limit set (Tally leaves the field empty)."""
 
     name: str
     group: str
     balance_due: float
+    credit_limit: float | None = None
 
 
 class TallyCommitResult(BaseModel):

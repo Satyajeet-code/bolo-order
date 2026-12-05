@@ -41,6 +41,7 @@ from schemas.tally import (
     TallyOrder,
     TallyOrderDraft,
     TallyOrderedItem,
+    TallyStandardPrice,
     TallyStockItem,
 )
 from utils.circuit_breaker import CircuitOpen, get_breaker
@@ -133,8 +134,13 @@ class TallyIntegration:
         return None
 
     async def get_stock_items(self) -> list[TallyStockItem]:
-        """Closing stock of every stock item. Pending orders are not subtracted (see pending_quantities)."""
-        root = await self._export_collection("BoloStock", "StockItem", "Name, Parent, BaseUnits, ClosingBalance")
+        """Closing stock and Standard Selling Price list of every stock item. Pending orders are not subtracted from the
+        quantity (see pending_quantities)."""
+        root = await self._export_collection(
+            "BoloStock",
+            "StockItem",
+            "Name, Parent, BaseUnits, ClosingBalance, StandardPriceList.Date, StandardPriceList.Rate",
+        )
         items = []
         for element in root.iter("STOCKITEM"):
             if not element.get("NAME", "").strip():
@@ -145,14 +151,16 @@ class TallyIntegration:
                     name=element.get("NAME", "").strip(),
                     unit=self._text(element, "BASEUNITS") or unit,
                     quantity=quantity,
+                    selling_prices=self._read_selling_prices(element),
                 )
             )
         logger.info("request_id: '%s' Tally stock items read (count: %d)", self.request_id, len(items))
         return items
 
     async def get_ledger_balances(self) -> list[TallyLedgerBalance]:
-        """Closing balance of every ledger. balance_due is positive when the customer owes money."""
-        root = await self._export_collection("BoloLedgers", "Ledger", "Name, Parent, ClosingBalance")
+        """Closing balance and credit limit of every ledger. balance_due is positive when the customer owes money;
+        credit_limit is positive too, and None when the ledger has no limit."""
+        root = await self._export_collection("BoloLedgers", "Ledger", "Name, Parent, ClosingBalance, CreditLimit")
         ledgers = []
         for element in root.iter("LEDGER"):
             if not element.get("NAME", "").strip():
@@ -163,6 +171,8 @@ class TallyIntegration:
                     name=element.get("NAME", "").strip(),
                     group=self._text(element, "PARENT"),
                     balance_due=0.0 if closing == 0 else -closing,  # Tally writes a debit as a negative number
+                    # Tally writes the limit as a negative number too (-45000.00); empty means no limit
+                    credit_limit=abs(limit) if (limit := self._to_float(self._text(element, "CREDITLIMIT"))) else None,
                 )
             )
         logger.info("request_id: '%s' Tally ledgers read (count: %d)", self.request_id, len(ledgers))
@@ -183,6 +193,29 @@ class TallyIntegration:
             for line in order.lines:
                 pending[line.item_name] = pending.get(line.item_name, 0.0) + line.quantity
         return pending
+
+    async def pending_amounts(self, orders: Iterable[TallyOrder] | None = None) -> dict[str, float]:
+        """
+        Value of the live Sales Orders per customer name (the sum of their line amounts). Cancelled orders do not count.
+        Tally keeps this out of the ledger balance, so a customer's credit used is balance plus this.
+
+        A line has an amount in every real answer; if it were missing the quantity times the rate is used.
+
+        Args:
+            orders: Orders already read with list_orders(), to save a call.
+        """
+        pending: dict[str, float] = {}
+        for order in orders if orders is not None else await self.list_orders():
+            if order.is_cancelled:
+                continue
+            value = 0.0
+            for line in order.lines:
+                if line.amount is not None:
+                    value += line.amount
+                elif line.rate is not None:
+                    value += line.quantity * line.rate
+            pending[order.party_name] = pending.get(order.party_name, 0.0) + value
+        return {name: round(value, 2) for name, value in pending.items()}
 
     # ----------------------------------------------------------------- writes
 
@@ -373,6 +406,23 @@ class TallyIntegration:
             return float(text) if text else 0.0
         except ValueError:
             return 0.0
+
+    @classmethod
+    def _read_selling_prices(cls, item: ET.Element) -> list[TallyStandardPrice]:
+        """The item's Standard Selling Price list: DATE (20260401) and RATE ('540.00/pkt') per entry. An entry with a
+        date or rate that cannot be read is skipped: a price is never guessed."""
+        prices = []
+        for entry in item.findall("STANDARDPRICELIST.LIST"):
+            raw_date = cls._text(entry, "DATE")
+            rate_text = cls._text(entry, "RATE")
+            try:
+                applicable_from = date(int(raw_date[0:4]), int(raw_date[4:6]), int(raw_date[6:8]))
+            except ValueError:
+                continue
+            rate = cls._to_float(rate_text.split("/")[0])
+            if rate > 0:
+                prices.append(TallyStandardPrice(applicable_from=applicable_from, rate=rate))
+        return prices
 
     @staticmethod
     def _read_quantity(text: str) -> tuple[float, str]:
