@@ -1,0 +1,23 @@
+<!-- Real answer to a cancel: ALTERED=1, CANCELLED=0. Trimmed: only the IMPORTRESULT block is kept; the real response also carries a long CMPINFO block. -->
+<ENVELOPE>
+ <HEADER>
+  <VERSION>1</VERSION>
+  <STATUS>1</STATUS>
+ </HEADER>
+ <BODY>
+  <DATA>
+   <IMPORTRESULT>
+    <CREATED>0</CREATED>
+    <ALTERED>1</ALTERED>
+    <DELETED>0</DELETED>
+    <LASTVCHID>5</LASTVCHID>
+    <LASTMID>0</LASTMID>
+    <COMBINED>0</COMBINED>
+    <IGNORED>0</IGNORED>
+    <ERRORS>0</ERRORS>
+    <CANCELLED>0</CANCELLED>
+    <EXCEPTIONS>0</EXCEPTIONS>
+   </IMPORTRESULT>
+  </DATA>
+ </BODY>
+</ENVELOPE>
