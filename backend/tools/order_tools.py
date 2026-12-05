@@ -1,6 +1,6 @@
 """
 Order tools: the functions the voice agent calls to build the order of the call (start_order, set_line, remove_line,
-get_readback) and to send it to Tally (post_order).
+get_readback), to copy the shop's last order (get_last_order) and to send the order to Tally (post_order).
 
 Same shape as the other tools: each call makes its own request_id, the first log line carries the session_id, and the
 result is a plain dict with a "status". Who is calling (distribution, salesman) comes from the call's session state,
@@ -12,6 +12,7 @@ from typing import Any
 
 from google.adk.tools.tool_context import ToolContext
 
+from services.last_order_service import LastOrderService
 from services.order_service import OrderService
 from tools.session_state import caller_from
 from tools.stock_tools import MAX_PACKETS
@@ -21,6 +22,7 @@ from utils.errors import (
     LineNotOnOrder,
     NeedsApproval,
     NoOrderStarted,
+    NoPreviousOrder,
     NoPrice,
     NotEnoughStock,
     NotReadBack,
@@ -169,6 +171,43 @@ async def get_readback(tool_context: ToolContext | None = None) -> dict[str, Any
     except OrderNotSaved:
         return {"status": "error", "error_message": "order_not_saved", "retryable": True}
     return {"status": "success", **result.model_dump()}
+
+
+async def get_last_order(shop_name: str, tool_context: ToolContext | None = None) -> dict[str, Any]:
+    """
+    Gets the last live order of a shop from Tally, to copy into the new one. It changes nothing: each product still
+    has to be added to the order with set_line, at today's price. Prices and the old order's number are not included.
+
+    Args:
+        shop_name: The shop name exactly as find_shop returned it.
+
+    Returns:
+        {"status": "success", "order_date": "YYYY-MM-DD", "lines": [{"item_name": ..., "packets": ..., "unit": ...}],
+        "skipped_lines": ...} or {"status": "error", "error_message": ..., "retryable": ...}. "skipped_lines" counts
+        the products left out because their quantity was not a whole number of packets. The errors: "unknown_shop"
+        (the name did not come from find_shop), "no_previous_order" (the shop has no earlier order),
+        "tally_unreachable" and "tally_error".
+    """
+    request_id = str(uuid.uuid4())
+    session_id = tool_context.session.id if tool_context is not None else None
+    logger.info("request_id: '%s' Tool get_last_order called (session_id: %s)", request_id, session_id)
+
+    shop_name = shop_name.strip() if isinstance(shop_name, str) else ""
+    if not shop_name:
+        return {"status": "error", "error_message": "invalid_arguments", "retryable": False}
+
+    try:
+        result = await LastOrderService(request_id=request_id).get(shop_name)
+    except UnknownShop:
+        # Not an error of ours: the model used a name that find_shop never returned. It must call find_shop.
+        return {"status": "error", "error_message": "unknown_shop", "retryable": False}
+    except NoPreviousOrder:
+        return {"status": "error", "error_message": "no_previous_order", "retryable": False}
+    except TallyUnavailableError:  # the service has already logged it
+        return {"status": "error", "error_message": "tally_unreachable", "retryable": True}
+    except TallyResponseError:
+        return {"status": "error", "error_message": "tally_error", "retryable": False}
+    return {"status": "success", **result.model_dump(mode="json")}
 
 
 async def post_order(tool_context: ToolContext | None = None) -> dict[str, Any]:

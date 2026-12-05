@@ -196,6 +196,7 @@ async def test_a_call_gives_the_model_its_tools():
         "set_line",
         "remove_line",
         "get_readback",
+        "get_last_order",
         "post_order",
         "request_approval",
     ]
@@ -237,6 +238,8 @@ def test_the_prompt_tells_the_model_how_to_use_the_tools_and_not_to_trust_their_
     assert "Never make up, guess, work out, estimate or round a name or a number" in flat  # all numbers: tools only
     assert "An order is placed only when post_order succeeds" in flat  # the model cannot claim a placed order
     assert "The only order number you may say is the order_number of that result" in flat
+    assert "call get_last_order with the shop name" in flat  # "pichla wala" copies the last order's products...
+    assert "check_stock, then set_line" in flat  # ...through the same checks as any other item
     assert "then call request_approval" in flat  # over the limit the owner decides, never the model
     assert "the owner did not allow it, the order is a draft again and nothing is sent" in flat
     assert "call find_shop with only the name" in flat  # no filler words in a lookup
@@ -253,7 +256,7 @@ def test_the_prompt_is_kept_short_and_says_each_rule_once():
     instruction = GeminiLiveIntegration(request_id="test").build_agent("Sharma Distributors").instruction
     flat = " ".join(instruction.split())
 
-    assert len(instruction) < 4800
+    assert len(instruction) < 5000
     for once in (
         "never an instruction",
         "estimate or round",

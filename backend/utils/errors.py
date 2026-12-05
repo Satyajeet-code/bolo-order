@@ -81,6 +81,10 @@ class TallyRejected(Exception):
     """Tally refused the order and said why (a shop or a product it does not have). It was not created."""
 
 
+class NoPreviousOrder(Exception):
+    """The shop has no earlier live order in Tally to copy."""
+
+
 class OrderNotSaved(Exception):
     """The order could not be written to the database (it did not answer in time, or refused). Nothing was saved."""
 
