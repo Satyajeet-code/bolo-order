@@ -12,3 +12,7 @@ pytest>=8
 pytest-asyncio>=0.24
 httpx>=0.27
 ruff>=0.6
+
+# --- Matching (A) ---
+# Fuzzy matching of spoken shop and product names against the Tally names
+rapidfuzz>=3.9

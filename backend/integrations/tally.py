@@ -33,6 +33,7 @@ from xml.sax.saxutils import escape
 import httpx
 
 import config
+from integrations.connector_hub import connector_hub
 from schemas.tally import (
     TallyCancelResult,
     TallyCommitResult,
@@ -136,6 +137,8 @@ class TallyIntegration:
         root = await self._export_collection("BoloStock", "StockItem", "Name, Parent, BaseUnits, ClosingBalance")
         items = []
         for element in root.iter("STOCKITEM"):
+            if not element.get("NAME", "").strip():
+                continue  # Tally's export starts with one entry that has no name: it is not an item
             quantity, unit = self._read_quantity(self._text(element, "CLOSINGBALANCE"))
             items.append(
                 TallyStockItem(
@@ -152,6 +155,8 @@ class TallyIntegration:
         root = await self._export_collection("BoloLedgers", "Ledger", "Name, Parent, ClosingBalance")
         ledgers = []
         for element in root.iter("LEDGER"):
+            if not element.get("NAME", "").strip():
+                continue  # the same nameless first entry as in the stock export
             closing = self._to_float(self._text(element, "CLOSINGBALANCE"))
             ledgers.append(
                 TallyLedgerBalance(
@@ -288,6 +293,13 @@ class TallyIntegration:
             raise TallyUnavailableError("Tally calls are paused after repeated failures") from error
 
     async def _send_once(self, method: str, body: str | None) -> str:
+        if config.TALLY_VIA_CONNECTOR:
+            # Production: Tally is on another PC and is never opened to a network. The Bolo Connector there dials out
+            # to us and relays the request to its own localhost:9000 (integrations/connector_hub.py).
+            answer = await connector_hub.request(method, body, config.TALLY_TIMEOUT_SECONDS, self.request_id)
+            if answer.status != 200:
+                raise TallyUnavailableError(f"Tally answered HTTP {answer.status}")
+            return self._decode(answer.content)
         try:
             if self._client is not None:
                 response = await self._request(self._client, method, body)
@@ -318,8 +330,8 @@ class TallyIntegration:
 
     @staticmethod
     def _parse_xml(text: str) -> ET.Element:
-        """Parses Tally's answer after removing the character references XML 1.0 forbids. Tally is trusted: it runs on
-        the same PC, so no hardened XML parser is used."""
+        """Parses Tally's answer after removing the character references XML 1.0 forbids. The answer comes from our own
+        Tally (directly, or through our authenticated connector), so no hardened XML parser is used."""
         try:
             return ET.fromstring(_FORBIDDEN_CHAR_REFS.sub("", text))
         except ET.ParseError as error:

@@ -71,7 +71,7 @@ class GeminiLiveIntegration:
 
         Args:
             distributor_name: Used in the system prompt
-            tools: The tool functions the model may call (none in the first version of the agent)
+            tools: The tool functions the model may call (async functions: ADK reads their signature and docstring)
 
         Returns:
             An ADK Agent for Runner(...)
