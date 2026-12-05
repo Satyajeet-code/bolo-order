@@ -6,10 +6,11 @@ One voice call between a salesman's browser and the Gemini Live agent, through A
 - download: the model's audio and the transcript of both sides go back to the browser.
 
 The model has four tools that read Tally on demand (find_shop and find_product in tools/catalog_tools.py, check_stock
-in tools/stock_tools.py, check_credit in tools/credit_tools.py), and five in tools/order_tools.py: start_order,
-set_line and remove_line change the draft order of the call, get_readback reads it back, post_order sends it to Tally.
-The call itself never holds a database connection: a tool borrows one for its own short write. Nothing from the
-conversation (transcript, audio) is saved.
+in tools/stock_tools.py, check_credit in tools/credit_tools.py), and six in tools/order_tools.py: start_order,
+set_line and remove_line change the draft order of the call, get_readback reads it back, get_last_order reads the
+shop's last order from Tally, post_order sends the order to Tally. request_approval (tools/approval_tools.py) waits
+for the owner. The call itself never holds a database connection: a tool borrows one for its own short write. Nothing
+from the conversation (transcript, audio) is saved.
 Transcripts and audio are personal data: never logged.
 """
 
@@ -32,7 +33,7 @@ from schemas.voice import VoiceServerEvent
 from tools.approval_tools import request_approval_tool
 from tools.catalog_tools import find_product, find_shop
 from tools.credit_tools import check_credit
-from tools.order_tools import get_readback, post_order, remove_line, set_line, start_order
+from tools.order_tools import get_last_order, get_readback, post_order, remove_line, set_line, start_order
 from tools.session_state import DISTRIBUTOR_ID_KEY, SALESMAN_ID_KEY
 from tools.stock_tools import check_stock
 from utils.helpers import safe_exc_info
@@ -62,6 +63,7 @@ class VoiceSessionService:
         set_line,
         remove_line,
         get_readback,
+        get_last_order,
         post_order,
         request_approval_tool,
     )

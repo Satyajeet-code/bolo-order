@@ -4,6 +4,7 @@ Order Schemas
 What the order tools give back. Decisions are made by code; the model only says what is here.
 """
 
+from datetime import date
 from uuid import UUID
 
 from pydantic import BaseModel
@@ -68,6 +69,31 @@ class ReadBackResult(BaseModel):
     readback_text: str
     order_total: float
     line_count: int
+
+
+class LastOrderLine(BaseModel):
+    """One product of the shop's last order, as it can be put on a new one."""
+
+    item_name: str  # exactly as Tally has it: check_stock and set_line take it as it is
+    packets: int
+    unit: str
+
+
+class LastOrderResult(BaseModel):
+    """
+    The shop's last live order in Tally, to copy into the new one.
+
+    order_date     the day the last order was made (YYYY-MM-DD)
+    lines          its products with their packets (one line per product)
+    skipped_lines  lines that cannot be copied because their quantity is not a whole number of packets
+
+    Prices and amounts are left out on purpose: the new order is priced at Tally's selling price today (set_line).
+    The old order's number is left out too: the only order number the agent may say is the one post_order gives.
+    """
+
+    order_date: date
+    lines: list[LastOrderLine]
+    skipped_lines: int
 
 
 class PostOrderResult(BaseModel):
