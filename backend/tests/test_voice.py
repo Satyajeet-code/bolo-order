@@ -198,6 +198,7 @@ async def test_a_call_gives_the_model_its_tools():
         "get_readback",
         "get_last_order",
         "post_order",
+        "cancel_order",
         "request_approval",
     ]
 
@@ -242,6 +243,8 @@ def test_the_prompt_tells_the_model_how_to_use_the_tools_and_not_to_trust_their_
     assert "check_stock, then set_line" in flat  # ...through the same checks as any other item
     assert "then call request_approval" in flat  # over the limit the owner decides, never the model
     assert "the owner did not allow it, the order is a draft again and nothing is sent" in flat
+    assert "say its cancel_text word for word" in flat  # the cancel question is the server's sentence
+    assert "Only if he says yes, call cancel_order with confirmed true" in flat  # the order goes only on his yes
     assert "call find_shop with only the name" in flat  # no filler words in a lookup
     assert "call check_credit again and answer from the new result, never from an earlier one" in flat
     assert "order_fits" in flat  # whether an order fits is the tool's answer, not the model's

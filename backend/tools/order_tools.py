@@ -1,23 +1,27 @@
 """
 Order tools: the functions the voice agent calls to build the order of the call (start_order, set_line, remove_line,
-get_readback), to copy the shop's last order (get_last_order) and to send the order to Tally (post_order).
+get_readback), to copy the shop's last order (get_last_order), to send the order to Tally (post_order) and to cancel
+a posted order (cancel_order).
 
 Same shape as the other tools: each call makes its own request_id, the first log line carries the session_id, and the
 result is a plain dict with a "status". Who is calling (distribution, salesman) comes from the call's session state,
 never from the model. Shop names are order contents and are never logged.
 """
 
+import re
 import uuid
 from typing import Any
 
 from google.adk.tools.tool_context import ToolContext
 
+from services.cancel_order_service import CancelOrderService
 from services.last_order_service import LastOrderService
 from services.order_service import OrderService
 from tools.session_state import caller_from
 from tools.stock_tools import MAX_PACKETS
 from utils.errors import (
     ApprovalPending,
+    CancelNotConfirmed,
     EmptyOrder,
     LineNotOnOrder,
     NeedsApproval,
@@ -26,8 +30,11 @@ from utils.errors import (
     NoPrice,
     NotEnoughStock,
     NotReadBack,
+    OrderAlreadyCancelled,
     OrderHasItems,
     OrderNotSaved,
+    OrderToCancelNotFound,
+    TallyCancelFailed,
     TallyRejected,
     TallyResponseError,
     TallyUnavailableError,
@@ -38,6 +45,8 @@ from utils.errors import (
 from utils.logger import AppLogger
 
 logger = AppLogger.get_logger(__file__)
+
+_ORDER_NUMBER = re.compile(r"(?:BO)?[\s-]*(\d{1,9})", re.IGNORECASE)  # BO-1001, bo 1001 and 1001 are one order
 
 
 async def start_order(shop_name: str, tool_context: ToolContext | None = None) -> dict[str, Any]:
@@ -259,6 +268,80 @@ async def post_order(tool_context: ToolContext | None = None) -> dict[str, Any]:
     except OrderNotSaved:
         return {"status": "error", "error_message": "order_not_saved", "retryable": True}
     return {"status": "success", **result.model_dump()}
+
+
+async def cancel_order(
+    order_number: str | None = None,
+    confirmed: bool = False,
+    reason: str | None = None,
+    tool_context: ToolContext | None = None,
+) -> dict[str, Any]:
+    """
+    Cancels an order of this salesman that was posted to Tally, in two steps. Without "confirmed" it cancels nothing:
+    it finds the order (the one named, or his most recent posted order) and gives the question that names it. With
+    "confirmed" true and the order_number from that question, it cancels the order in Tally. The order is kept in our
+    own records and marked reversed; nothing is deleted. It works only for an order of his own, and only after the
+    question for that order was given in this call. Whether the order was already invoiced is not checked.
+
+    Args:
+        order_number: The order's number, like BO-1001. Leave it out for his most recent posted order; it is required
+            when "confirmed" is true.
+        confirmed: False to get the question, true to cancel.
+        reason: Why he cancels it, in a few words. Only used when "confirmed" is true.
+
+    Returns:
+        Without "confirmed": {"status": "success", "order_number": ..., "shop_name": ..., "order_total": ...,
+        "cancel_text": ...}. With it: {"status": "success", "order_number": ..., "order_total": ...,
+        "already_cancelled": true | false}. Or {"status": "error", "error_message": ..., "retryable": ...}. The errors:
+        "order_not_found" (he has no such posted order), "already_cancelled" (asked about an order cancelled before),
+        "not_asked" (the question for this order was not given in this call), "tally_cancel_failed" (Tally did not
+        cancel it: the order stays as it was), "tally_unreachable", "tally_error" and "order_not_saved".
+    """
+    request_id = str(uuid.uuid4())
+    session_id = tool_context.session.id if tool_context is not None else None
+    logger.info("request_id: '%s' Tool cancel_order called (session_id: %s)", request_id, session_id)
+
+    number = _order_number_from(order_number)
+    if (order_number not in (None, "") and number is None) or (confirmed is True and number is None):
+        return {"status": "error", "error_message": "invalid_arguments", "retryable": False}
+    caller = caller_from(tool_context)
+    if caller is None:
+        logger.error("request_id: '%s' cancel_order: the call has no salesman in its session state", request_id)
+        return {"status": "error", "error_message": "no_session", "retryable": False}
+
+    service = CancelOrderService(request_id=request_id)
+    try:
+        if confirmed is True:
+            done = await service.cancel(
+                caller.distributor_id,
+                caller.salesman_id,
+                caller.session_id,
+                number,
+                reason if isinstance(reason, str) else "",
+            )
+            return {"status": "success", **done.model_dump()}
+        question = await service.ask(caller.distributor_id, caller.salesman_id, caller.session_id, number)
+    except OrderToCancelNotFound:
+        return {"status": "error", "error_message": "order_not_found", "retryable": False}
+    except OrderAlreadyCancelled:
+        return {"status": "error", "error_message": "already_cancelled", "retryable": False}
+    except CancelNotConfirmed:
+        return {"status": "error", "error_message": "not_asked", "retryable": False}
+    except TallyCancelFailed:
+        return {"status": "error", "error_message": "tally_cancel_failed", "retryable": False}
+    except TallyUnavailableError:  # the service has already logged it
+        return {"status": "error", "error_message": "tally_unreachable", "retryable": True}
+    except TallyResponseError:
+        return {"status": "error", "error_message": "tally_error", "retryable": False}
+    except OrderNotSaved:
+        return {"status": "error", "error_message": "order_not_saved", "retryable": True}
+    return {"status": "success", **question.model_dump()}
+
+
+def _order_number_from(text: Any) -> str | None:
+    """'bo-1001', 'BO 1001' or '1001' -> 'BO-1001'; anything that is not an order number of ours -> None."""
+    found = _ORDER_NUMBER.fullmatch(text.strip()) if isinstance(text, str) else None
+    return f"BO-{int(found.group(1))}" if found else None
 
 
 async def remove_line(item_name: str, tool_context: ToolContext | None = None) -> dict[str, Any]:

@@ -85,6 +85,22 @@ class NoPreviousOrder(Exception):
     """The shop has no earlier live order in Tally to copy."""
 
 
+class OrderToCancelNotFound(Exception):
+    """The salesman has no posted order with this number, or none at all. Another salesman's order gives this too."""
+
+
+class OrderAlreadyCancelled(Exception):
+    """The order named was cancelled before, so there is nothing to ask."""
+
+
+class CancelNotConfirmed(Exception):
+    """The cancel question for this order was not asked in this call, so the salesman has not heard which order goes."""
+
+
+class TallyCancelFailed(Exception):
+    """Tally did not cancel the order (it is not there, or still live after the cancel). Our order stays posted."""
+
+
 class OrderNotSaved(Exception):
     """The order could not be written to the database (it did not answer in time, or refused). Nothing was saved."""
 
