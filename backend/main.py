@@ -12,9 +12,11 @@ from fastapi.middleware.cors import CORSMiddleware
 import config  # loads backend/.env, so it must come before the logger is configured
 from database import db
 from routes.auth_routes import router as auth_router
+from routes.connector_routes import router as connector_router
 from routes.health_routes import router as health_router
 from routes.salesman_routes import router as salesman_router
 from routes.voice_routes import router as voice_router
+from services.connector_service import ConnectorService
 from utils.logger import AppLogger
 
 logger = AppLogger.get_logger(__file__)
@@ -32,6 +34,11 @@ def _log_startup_summary() -> None:
         )
     else:
         logger.warning("Gemini (Agent Platform): NOT configured (GOOGLE_CLOUD_PROJECT is not set). Voice is off.")
+    logger.info(
+        "Tally: reached through the connector: %s, connector device key set: %s",
+        config.TALLY_VIA_CONNECTOR,
+        ConnectorService.is_configured(),
+    )
 
 
 @asynccontextmanager
@@ -78,6 +85,7 @@ app.include_router(health_router)
 app.include_router(auth_router)
 app.include_router(salesman_router)
 app.include_router(voice_router)
+app.include_router(connector_router)
 
 if __name__ == "__main__":
     import uvicorn

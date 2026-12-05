@@ -63,3 +63,14 @@ TALLY_TIMEOUT_SECONDS = _int("TALLY_TIMEOUT_SECONDS", 30)
 TALLY_SALES_LEDGER = os.environ.get("TALLY_SALES_LEDGER", "Sales Account")
 TALLY_PERIOD_FROM = os.environ.get("TALLY_PERIOD_FROM", "2026-04-01")
 TALLY_PERIOD_TO = os.environ.get("TALLY_PERIOD_TO", "2027-03-31")
+
+# --- Bolo Connector (A) ---
+# The script on the Windows PC that runs Tally dials OUT to /ws/connector with this key, so Tally is never opened to a
+# network. TALLY_VIA_CONNECTOR=true makes the backend reach Tally through that connection (production); false calls
+# TALLY_URL directly (backend and Tally on one machine). The key is a secret of at least CONNECTOR_KEY_MIN_LENGTH
+# characters (python -c "import secrets; print(secrets.token_urlsafe(48))"); the connector uses the same value as
+# BOLO_DEVICE_KEY. While it is empty or too short every connector is refused. One key serves one Tally (one
+# distributor) for now.
+TALLY_VIA_CONNECTOR = _bool("TALLY_VIA_CONNECTOR", False)
+CONNECTOR_DEVICE_KEY = os.environ.get("CONNECTOR_DEVICE_KEY", "")
+CONNECTOR_KEY_MIN_LENGTH = 32

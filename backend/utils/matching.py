@@ -1,0 +1,148 @@
+"""
+Matching of a spoken name against a list of names (shops, products).
+
+Pure functions, no I/O. The decision rules follow docs/PLAN.md 6.2:
+- accept when the best score is at least ACCEPT_SCORE and it beats the second best by at least ACCEPT_GAP;
+- ask when the best score is at least ASK_SCORE (the agent reads out up to MAX_CANDIDATES names);
+- retry otherwise.
+
+The score compares word by word, because a general fuzzy ratio ignores the thing that matters most in a product name,
+the size (a plain ratio scored "surf excel 1 kg" the same for the 1 Kg and the 500 g pack):
+- every spoken word looks for its best partner among the words of the Tally name (a spelling mistake is fine, 0.75 or
+  better); a number or a unit must match exactly ("1" is not "500", "kg" is not "g");
+- query coverage = how much of what was said was found (numbers weigh more than letters);
+- the score is the coverage, lowered a little when the name has words that were not said at all.
+
+So "surf excel" fits both sizes equally and the agent asks which one; "surf excel 1 kilo" fits only the 1 Kg pack.
+
+Not handled yet: number words ("das", "paanch sau"), Hindi-script names and brand aliases. Quantities are not part of a
+name: a tool is given the name only, and the quantity separately.
+"""
+
+import re
+import unicodedata
+
+from rapidfuzz import fuzz
+
+from schemas.catalog import MatchCandidate, MatchResult
+
+ACCEPT_SCORE = 0.85
+ACCEPT_GAP = 0.10
+ASK_SCORE = 0.60
+MAX_CANDIDATES = 3
+
+_WORD_MATCH = 0.75  # the least word similarity that still counts as the same word (a spelling mistake)
+_NUMBER_WEIGHT = 3  # a number in a name (the size) weighs as much as a three-letter word
+_UNKNOWN_WORD_PENALTY = 0.10  # at most this much is taken off for words in the name that were not said
+
+_SEPARATORS = re.compile(r"[\s\-_/.,;:()\[\]{}'\"!?&+*#@]+")
+_DIGIT_THEN_LETTER = re.compile(r"(\d)(?=[^\W\d_])")
+_LETTER_THEN_DIGIT = re.compile(r"([^\W\d_])(?=\d)")
+# How people say or write a unit, mapped to one spelling, so "1 kilo", "1kg" and "1 Kg" are the same.
+_UNIT_WORDS = {
+    "kilo": "kg",
+    "kilos": "kg",
+    "kgs": "kg",
+    "kilogram": "kg",
+    "kilograms": "kg",
+    "gm": "g",
+    "gms": "g",
+    "gram": "g",
+    "grams": "g",
+    "gramme": "g",
+    "litre": "l",
+    "litres": "l",
+    "liter": "l",
+    "liters": "l",
+    "ltr": "l",
+}
+_UNITS = frozenset(_UNIT_WORDS.values())
+
+
+def normalise(text: str) -> str:
+    """
+    Lower-case, ASCII digits, no punctuation, one spelling per unit, a space between a number and its unit.
+
+    "Surf Excel Easy Wash 500g" -> "surf excel easy wash 500 g"; "Parle-G" -> "parle g"; "1 kilo" -> "1 kg".
+    Hindi-script letters are kept as they are (a word is split at spaces and punctuation only).
+    """
+    text = unicodedata.normalize("NFKC", text).casefold()
+    text = "".join(str(unicodedata.digit(ch)) if unicodedata.category(ch) == "Nd" else ch for ch in text)
+    text = _SEPARATORS.sub(" ", text)
+    text = _LETTER_THEN_DIGIT.sub(r"\1 ", _DIGIT_THEN_LETTER.sub(r"\1 ", text))
+    return " ".join(_UNIT_WORDS.get(word, word) for word in text.split())
+
+
+def _is_exact_only(word: str) -> bool:
+    return word.isdigit() or word in _UNITS
+
+
+def _weight(word: str) -> int:
+    return _NUMBER_WEIGHT if word.isdigit() else len(word)
+
+
+def _word_similarity(spoken: str, word: str) -> float:
+    """1.0 for the same word, down to 0.0 for a different one. Numbers and units are the same or they are not."""
+    if _is_exact_only(spoken) or _is_exact_only(word):
+        return 1.0 if spoken == word else 0.0
+    similarity = fuzz.ratio(spoken, word) / 100
+    return similarity if similarity >= _WORD_MATCH else 0.0
+
+
+def score(spoken: str, name: str) -> float:
+    """How well one Tally name fits what was said, 0 to 1. Both texts must be normalised."""
+    spoken_words, name_words = spoken.split(), name.split()
+    if not spoken_words or not name_words:
+        return 0.0
+
+    found = 0.0
+    total = 0
+    used: set[int] = set()
+    for spoken_word in spoken_words:
+        total += _weight(spoken_word)
+        best, best_index = 0.0, -1
+        for index, name_word in enumerate(name_words):
+            similarity = _word_similarity(spoken_word, name_word)
+            if similarity > best:
+                best, best_index = similarity, index
+        if best_index >= 0:
+            used.add(best_index)
+        found += best * _weight(spoken_word)
+
+    coverage = found / total
+    unsaid = 1 - len(used) / len(name_words)  # the share of the name's words that were never said
+    return coverage * (1 - _UNKNOWN_WORD_PENALTY * unsaid)
+
+
+def match_name(spoken: str, names: list[tuple[str, str | None]]) -> MatchResult:
+    """
+    Match what the salesman said against the Tally names.
+
+    Args:
+        spoken: The name as heard (a transcript fragment, not trusted)
+        names: (exact Tally name, unit or None) for every shop or product
+
+    Returns:
+        A MatchResult with the decision and up to MAX_CANDIDATES candidates, best first (none for "retry").
+    """
+    query = normalise(spoken)
+    if not query or not names:
+        return MatchResult(decision="retry")
+
+    scored = sorted(
+        ((score(query, normalise(name)), position) for position, (name, _) in enumerate(names)),
+        key=lambda pair: (-pair[0], pair[1]),  # a tie keeps Tally's own order, so the answer is stable
+    )
+    candidates = [
+        MatchCandidate(name=names[position][0], unit=names[position][1], score=round(value, 4))
+        for value, position in scored[:MAX_CANDIDATES]
+        if value >= ASK_SCORE
+    ]
+    if not candidates:
+        return MatchResult(decision="retry")
+
+    best = candidates[0].score
+    runner_up = candidates[1].score if len(candidates) > 1 else 0.0
+    if best >= ACCEPT_SCORE and best - runner_up >= ACCEPT_GAP:
+        return MatchResult(decision="accept", candidates=candidates[:1])
+    return MatchResult(decision="ask", candidates=candidates)

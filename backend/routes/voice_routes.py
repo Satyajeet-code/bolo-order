@@ -11,7 +11,7 @@ user is not a salesman, 1011 the voice service is not configured or failed.
 
 import uuid
 
-from fastapi import APIRouter, WebSocket
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 import config
 from controllers.voice_controller import VoiceController
@@ -57,8 +57,9 @@ async def salesman_voice(websocket: WebSocket):
 
 
 async def _close_quietly(websocket: WebSocket, code: int, reason: str = "") -> None:
-    """Closes the websocket; it may already be closed by the browser, which is not an error."""
+    """Closes the websocket; the browser may already have left (Starlette raises WebSocketDisconnect then, or
+    RuntimeError when the socket is already closed), which is not an error."""
     try:
         await websocket.close(code=code, reason=reason)
-    except RuntimeError:
+    except (RuntimeError, WebSocketDisconnect):
         pass

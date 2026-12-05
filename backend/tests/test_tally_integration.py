@@ -9,17 +9,15 @@ import logging
 import re
 import xml.etree.ElementTree as ET
 from datetime import date
-from pathlib import Path
 
 import httpx
 import pytest
 
 from integrations.tally import BREAKER_FAILURE_THRESHOLD, BREAKER_NAME, TallyIntegration
 from schemas.tally import TallyOrderDraft, TallyOrderLine
+from tests.tally_fakes import FakeTally, fixture
 from utils import circuit_breaker
 from utils.errors import TallyResponseError, TallyUnavailableError
-
-FIXTURES = Path(__file__).parent / "fixtures" / "tally"
 
 
 @pytest.fixture(autouse=True)
@@ -28,50 +26,9 @@ def fresh_breakers(monkeypatch):
     monkeypatch.setattr(circuit_breaker, "_BREAKERS", {})
 
 
-def fixture(name: str) -> str:
-    return (FIXTURES / name).read_text(encoding="utf-8")
-
-
 def live_version_of_cancelled(text: str) -> str:
     """The fixture with BO-TEST-1 cancelled, turned into the same order while it was still live."""
     return text.replace('<ISCANCELLED TYPE="Logical">Yes</ISCANCELLED>', '<ISCANCELLED TYPE="Logical">No</ISCANCELLED>')
-
-
-class FakeTally:
-    """Answers the way TallyPrime does. Voucher exports are served in turn from order_exports (the last one repeats)."""
-
-    def __init__(self, order_exports: list[str], import_answer: str | None = None):
-        self.order_exports = list(order_exports)
-        self.import_answers = [import_answer] if import_answer else []
-        self.requests: list[str] = []
-        self.down = False
-
-    def handler(self, request: httpx.Request) -> httpx.Response:
-        if self.down:
-            raise httpx.ConnectError("Tally is not running")
-        if request.method == "GET":
-            return httpx.Response(200, text="<RESPONSE>TallyPrime Server is Running</RESPONSE>")
-        body = request.content.decode("utf-8")
-        ET.fromstring(body)  # whatever we send must be well-formed XML
-        self.requests.append(body)
-        if "<TALLYREQUEST>Import</TALLYREQUEST>" in body:
-            answers = self.import_answers
-            return httpx.Response(200, text=answers.pop(0) if len(answers) > 1 else answers[0])
-        if "<TYPE>Voucher</TYPE>" in body:
-            export = self.order_exports.pop(0) if len(self.order_exports) > 1 else self.order_exports[0]
-            return httpx.Response(200, text=export)
-        if "<TYPE>StockItem</TYPE>" in body:
-            return httpx.Response(200, text=fixture("stock_items.xml"))
-        if "<TYPE>Ledger</TYPE>" in body:
-            return httpx.Response(200, text=fixture("ledgers.xml"))
-        return httpx.Response(404)
-
-    def imports(self) -> list[str]:
-        return [body for body in self.requests if "<TALLYREQUEST>Import</TALLYREQUEST>" in body]
-
-    def integration(self) -> TallyIntegration:
-        client = httpx.AsyncClient(transport=httpx.MockTransport(self.handler))
-        return TallyIntegration(request_id="test-request", client=client)
 
 
 def draft(**changes) -> TallyOrderDraft:
@@ -145,6 +102,18 @@ async def test_stock_items_are_read_with_the_leading_space_in_the_quantity():
     assert (by_name["Parle-G Carton"].quantity, by_name["Parle-G Carton"].unit) == (100.0, "pkt")
     assert by_name["Surf Excel Easy Wash 500g"].quantity == 50.0
     assert by_name["Surf Excel Easy Wash 1 Kg"].quantity == 4.0
+
+
+async def test_the_nameless_entry_at_the_start_of_tallys_exports_is_not_an_item_or_a_ledger():
+    """The real exports start with an entry whose NAME is empty (it is in the fixtures)."""
+    tally = FakeTally([fixture("orders_none.xml")])
+    assert 'NAME=""' in fixture("stock_items.xml") and 'NAME=""' in fixture("ledgers.xml")
+    assert sorted(i.name for i in await tally.integration().get_stock_items()) == [
+        "Parle-G Carton",
+        "Surf Excel Easy Wash 1 Kg",
+        "Surf Excel Easy Wash 500g",
+    ]
+    assert all(ledger.name for ledger in await tally.integration().get_ledger_balances())
 
 
 async def test_a_debit_balance_is_positive_money_owed():

@@ -5,7 +5,8 @@ One voice call between a salesman's browser and the Gemini Live agent, through A
 - upload: the browser's microphone chunks go into ADK's LiveRequestQueue;
 - download: the model's audio and the transcript of both sides go back to the browser.
 
-Nothing is saved and there are no tools yet. The call never holds a database connection.
+Nothing is saved. The model has two read-only tools (find_shop, find_product, in tools/catalog_tools.py); they read
+Tally on demand. The call never holds a database connection.
 Transcripts and audio are personal data: never logged.
 """
 
@@ -25,6 +26,7 @@ import config
 from integrations.gemini_live import GeminiLiveIntegration
 from schemas.auth import UserResponse
 from schemas.voice import VoiceServerEvent
+from tools.catalog_tools import find_product, find_shop
 from utils.helpers import safe_exc_info
 from utils.logger import AppLogger
 
@@ -39,6 +41,9 @@ class VoiceSessionService:
         request_id: Unique identifier for tracking the call across log lines
         integration: Builds the ADK agent and the Live session settings
     """
+
+    # The functions the model may call. Each tool is read-only so far: nothing is saved or sent from a call.
+    TOOLS = (find_shop, find_product)
 
     def __init__(self, request_id: str, runner_factory: Callable[[Agent], Any] | None = None):
         """
@@ -62,7 +67,7 @@ class VoiceSessionService:
         session_id = str(uuid.uuid4())  # names the call in the logs and in ADK
         logger.info("request_id: '%s' Voice call started (session_id: %s)", self.request_id, session_id)
         queue = LiveRequestQueue()
-        runner = self._runner_factory(self.integration.build_agent(salesman.distributor_name))
+        runner = self._runner_factory(self.integration.build_agent(salesman.distributor_name, tools=self.TOOLS))
 
         upload = asyncio.create_task(self._upload(websocket, queue))
         download = asyncio.create_task(self._download(websocket, runner, queue, str(salesman.id), session_id))
