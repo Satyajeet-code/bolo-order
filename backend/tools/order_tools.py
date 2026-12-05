@@ -1,6 +1,6 @@
 """
 Order tools: the functions the voice agent calls to build the order of the call (start_order, set_line, remove_line,
-get_readback).
+get_readback) and to send it to Tally (post_order).
 
 Same shape as the other tools: each call makes its own request_id, the first log line carries the session_id, and the
 result is a plain dict with a "status". Who is calling (distribution, salesman) comes from the call's session state,
@@ -18,10 +18,14 @@ from tools.stock_tools import MAX_PACKETS
 from utils.errors import (
     EmptyOrder,
     LineNotOnOrder,
+    NeedsApproval,
     NoOrderStarted,
     NoPrice,
+    NotEnoughStock,
+    NotReadBack,
     OrderHasItems,
     OrderNotSaved,
+    TallyRejected,
     TallyResponseError,
     TallyUnavailableError,
     TooManyLines,
@@ -158,6 +162,54 @@ async def get_readback(tool_context: ToolContext | None = None) -> dict[str, Any
         return {"status": "error", "error_message": "no_order_started", "retryable": False}
     except EmptyOrder:
         return {"status": "error", "error_message": "order_is_empty", "retryable": False}
+    except OrderNotSaved:
+        return {"status": "error", "error_message": "order_not_saved", "retryable": True}
+    return {"status": "success", **result.model_dump()}
+
+
+async def post_order(tool_context: ToolContext | None = None) -> dict[str, Any]:
+    """
+    Sends the call's order to Tally as a Sales Order and gives its number. The number is made by code. It sends only
+    an order that was read back exactly as it is now, that fits the shop's credit limit, and whose products are all
+    still in stock. Called again for an order that is already posted, it returns the same number and sends nothing.
+
+    Returns:
+        {"status": "success", "order_number": ..., "order_total": ..., "line_count": ..., "already_posted": true |
+        false} or {"status": "error", "error_message": ..., "retryable": ...}. The errors: "no_order_started",
+        "order_is_empty", "not_read_back" (the order was not read back as it is now: it was never read back, or it
+        changed after), "needs_approval" (it does not fit the credit limit), "not_enough_stock", "tally_unreachable"
+        (Tally did not answer: the order is kept and is not posted yet; calling again finishes it), "tally_rejected"
+        (Tally refused it: the order is closed), "tally_error" and "order_not_saved".
+    """
+    request_id = str(uuid.uuid4())
+    session_id = tool_context.session.id if tool_context is not None else None
+    logger.info("request_id: '%s' Tool post_order called (session_id: %s)", request_id, session_id)
+
+    caller = caller_from(tool_context)
+    if caller is None:
+        logger.error("request_id: '%s' post_order: the call has no salesman in its session state", request_id)
+        return {"status": "error", "error_message": "no_session", "retryable": False}
+
+    try:
+        result = await OrderService(request_id=request_id).post(
+            caller.distributor_id, caller.salesman_id, caller.session_id
+        )
+    except NoOrderStarted:
+        return {"status": "error", "error_message": "no_order_started", "retryable": False}
+    except EmptyOrder:
+        return {"status": "error", "error_message": "order_is_empty", "retryable": False}
+    except NotReadBack:
+        return {"status": "error", "error_message": "not_read_back", "retryable": False}
+    except NeedsApproval:
+        return {"status": "error", "error_message": "needs_approval", "retryable": False}
+    except NotEnoughStock:
+        return {"status": "error", "error_message": "not_enough_stock", "retryable": False}
+    except (TallyRejected, UnknownShop, UnknownProduct):
+        return {"status": "error", "error_message": "tally_rejected", "retryable": False}
+    except TallyUnavailableError:  # the service has already logged it
+        return {"status": "error", "error_message": "tally_unreachable", "retryable": True}
+    except TallyResponseError:
+        return {"status": "error", "error_message": "tally_error", "retryable": False}
     except OrderNotSaved:
         return {"status": "error", "error_message": "order_not_saved", "retryable": True}
     return {"status": "success", **result.model_dump()}

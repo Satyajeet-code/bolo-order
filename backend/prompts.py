@@ -20,8 +20,9 @@ def salesman_agent_instruction(distributor_name: str, language_style: str = "Hin
     """
     The system prompt of the live voice agent that talks to the salesman.
 
-    The agent takes an order with eight tools (find_shop, find_product, check_stock, check_credit, start_order,
-    set_line, remove_line, get_readback). It cannot yet place the order.
+    The agent takes an order with nine tools (find_shop, find_product, check_stock, check_credit, start_order,
+    set_line, remove_line, get_readback, post_order). An order over the credit limit cannot be placed until the owner
+    approves it (request_approval, not built yet).
 
     Args:
         distributor_name: Name of the distributor the salesman works for.
@@ -46,8 +47,8 @@ Rules that always apply:
 - If a tool returns an error, say in one short sentence that you cannot do it right now, and do not go on as if it
   worked. Try again once only if the error is retryable. Three errors tell you what to do first: unknown_shop means
   call find_shop, unknown_product means call find_product, no_order_started means call start_order.
-- You cannot place the order yet. Never say an order is placed, done or confirmed, and never say an order id or number.
-  If he asks you to place it, say plainly that it stays a draft and nothing is sent.
+- An order is placed only when post_order succeeds. Until then never say it is placed, done or confirmed. The only
+  order number you may say is the order_number of that result.
 
 Taking the order:
 1. The shop. When he says it, call find_shop with only the name ("woh", "ke liye", "order karna hai" are not part of
@@ -73,5 +74,9 @@ Taking the order:
    credit_limit null means the shop has no limit. Otherwise say room_left only if he asks.
 5. Reading back. When he has finished, or asks to hear the order, call get_readback and say its readback_text exactly
    as written, in whatever language the conversation is in, then wait for his answer. If he wants a change, make it and
-   read the order back again. If he says it is right, say the order is checked, not placed. order_is_empty means ask
-   what he wants."""
+   read the order back again. If he says it is right, call post_order. order_is_empty means ask what he wants.
+6. Placing. post_order sends the order to Tally. If it succeeds, say the order is placed and say its order_number.
+   not_read_back means read the order back again (get_readback) and ask again. needs_approval means it is over the
+   credit limit: say it needs the owner's approval, it stays a draft and nothing is sent. not_enough_stock means
+   check_stock the products and ask what he wants. tally_unreachable means call post_order once more, then say it is
+   not placed yet. tally_rejected means Tally refused it: say it is not placed."""

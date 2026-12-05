@@ -977,6 +977,7 @@ async def test_set_line_logs_no_product_name_or_quantity(fake_line_service, capl
         await order_tools.set_line(PARLE, 37, tool_context=context())
     text = " ".join(record.getMessage() for record in caplog.records).casefold()
     text = re.sub(r"request_id: '[^']*'", "", text)  # a random UUID may contain "37" by chance
+    text = re.sub(r"session_id: [0-9a-f-]+", "", text)  # and so may the session id
     for secret in ("parle", "carton", "37"):
         assert secret not in text
     assert "tool set_line called" in text
