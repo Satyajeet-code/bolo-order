@@ -182,6 +182,49 @@ class OrderRepository(BaseRepository):
         """Tally refused the order for good (it said why): the order is closed and nothing was created."""
         await self.execute("UPDATE orders SET status = 'failed' WHERE id = $1 AND status = 'posting'", order_id)
 
+    async def find_order_to_cancel(
+        self, distributor_id: UUID, salesman_id: UUID, number: str | None, for_update: bool = False
+    ) -> asyncpg.Record | None:
+        """
+        The salesman's own order that a cancel is about, or None. With a number: his order with that number, posted or
+        already reversed. Without one: his most recent posted order. Another salesman's order, or another
+        distribution's, is never found: it is the same answer as an order that does not exist.
+        """
+        lock = "FOR UPDATE" if for_update else ""  # one of two fixed words, never request data
+        return await self.fetch_one(
+            f"""
+            SELECT id, shop_name, status, number, cancel_signature FROM orders
+            WHERE distributor_id = $1 AND salesman_id = $2
+              AND (($3::text IS NOT NULL AND number = $3 AND status IN ('posted', 'reversed'))
+                   OR ($3::text IS NULL AND status = 'posted'))
+            ORDER BY posted_at DESC NULLS LAST, id DESC
+            LIMIT 1
+            {lock}
+            """,
+            distributor_id,
+            salesman_id,
+            number,
+        )
+
+    async def lock_order_to_finish_cancel(self, distributor_id: UUID, order_id: UUID) -> asyncpg.Record | None:
+        """An order of this distribution found by its id and locked, for the moment Tally has cancelled it; or None."""
+        return await self.fetch_one(
+            "SELECT id, status, number FROM orders WHERE id = $1 AND distributor_id = $2 FOR UPDATE",
+            order_id,
+            distributor_id,
+        )
+
+    async def set_cancel_signature(self, order_id: UUID, signature: str) -> None:
+        """Remembers which cancel question this order was last asked in (see utils/readback.cancel_signature)."""
+        await self.execute("UPDATE orders SET cancel_signature = $2 WHERE id = $1", order_id, signature)
+
+    async def mark_reversed(self, order_id: UUID) -> bool:
+        """Tally cancelled the order: it is reversed. False when it was not 'posted' (nothing is changed then)."""
+        status = await self.fetch_value(
+            "UPDATE orders SET status = 'reversed' WHERE id = $1 AND status = 'posted' RETURNING status", order_id
+        )
+        return status is not None
+
     async def count_other_alive_orders(
         self, distributor_id: UUID, shop_name: str, session_id: UUID, within_minutes: int
     ) -> int:

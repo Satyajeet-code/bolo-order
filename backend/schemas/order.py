@@ -130,3 +130,33 @@ class StartOrderResult(BaseModel):
     possible_duplicate: bool
     orders_today_in_tally: int
     other_open_orders: int
+
+
+class CancelQuestionResult(BaseModel):
+    """
+    The question that asks the salesman whether this order goes (cancel_order without confirmed). Nothing is cancelled.
+
+    order_number   the order it is about (the one to pass again to confirm)
+    shop_name      the order's shop
+    order_total    the order's total, to the paisa
+    cancel_text    the sentence to say, built by code
+    """
+
+    order_number: str
+    shop_name: str
+    order_total: float
+    cancel_text: str
+
+
+class CancelOrderResult(BaseModel):
+    """
+    The order is cancelled in Tally.
+
+    order_number       the order that was cancelled
+    order_total        what it was worth, to the paisa
+    already_cancelled  True when it had been cancelled before (nothing was sent to Tally now)
+    """
+
+    order_number: str
+    order_total: float
+    already_cancelled: bool

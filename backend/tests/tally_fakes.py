@@ -73,10 +73,20 @@ class RememberingTally(FakeTally):
         self.created: list[str] = list(held_numbers)
         self.packets: dict[str, int] = {}  # the packets of the Parle-G line each created order was sent with
         self.import_error: Exception | None = None  # when set, a create dies with it (Tally stops answering)
+        self.cancelled: list[str] = []  # the numbers cancelled; Tally then blanks the order, as the real one does
+        self.cancel_takes_effect = True  # False: a cancel is answered but the order stays live
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         if request.method == "POST" and not self.down:
             body = request.content.decode("utf-8")
+            if 'ACTION="Cancel"' in body:
+                if self.import_error is not None:
+                    raise self.import_error
+                self.requests.append(body)
+                number = re.search(r'TAGVALUE="([^"]*)"', body).group(1)
+                if self.cancel_takes_effect and number not in self.cancelled:
+                    self.cancelled.append(number)
+                return httpx.Response(200, text=fixture("import_cancelled.xml"))
             if "<TALLYREQUEST>Import</TALLYREQUEST>" in body:
                 if self.import_error is not None:
                     raise self.import_error
@@ -104,11 +114,22 @@ class RememberingTally(FakeTally):
         start = text.index("<VOUCHER ")
         end = text.index("</VOUCHER>", start) + len("</VOUCHER>")
         block = text[start:end]
+        blank = self._blank_cancelled_order()
         copies = "".join(
             "\n"
-            + block.replace("<VOUCHERNUMBER>1</VOUCHERNUMBER>", f"<VOUCHERNUMBER>{number}</VOUCHERNUMBER>").replace(
-                " 1 pkt<", f" {self.packets.get(number, 1)} pkt<"
+            + (
+                blank.replace("BO-TEST-1", number)
+                if number in self.cancelled
+                else block.replace(
+                    "<VOUCHERNUMBER>1</VOUCHERNUMBER>", f"<VOUCHERNUMBER>{number}</VOUCHERNUMBER>"
+                ).replace(" 1 pkt<", f" {self.packets.get(number, 1)} pkt<")
             )
             for number in self.created
         )
         return text[:end] + copies + text[end:]
+
+    @staticmethod
+    def _blank_cancelled_order() -> str:
+        """A cancelled order as Tally really returns it: only number, date and GUID are left (number BO-TEST-1)."""
+        vouchers = re.findall(r"<VOUCHER .*?</VOUCHER>", fixture("orders_live_and_cancelled.xml"), re.DOTALL)
+        return next(voucher for voucher in vouchers if "BO-TEST-1" in voucher)

@@ -31,6 +31,23 @@ def readback_signature(readback_text: str) -> str:
     return hashlib.sha256(readback_text.encode("utf-8")).hexdigest()
 
 
+def build_cancel_question(number: str, shop_name: str, order_total: float) -> str:
+    """
+    The question that asks the salesman whether an order goes, for example:
+    "Order BO-1001, Sharma General Store ka, total 5640 rupaye. Isse cancel kar doon?"
+    It names the order, its shop and its total, so he hears which order is meant. It names order contents: never log it.
+    """
+    return f"Order {number}, {shop_name} ka, total {rupees_in_words(order_total)}. Isse cancel kar doon?"
+
+
+def cancel_signature(session_id: object, question: str) -> str:
+    """
+    What identifies a cancel question asked in one voice call. The question is saved with the order when it is asked,
+    and the order is cancelled only when the question of this call, for this order as it is, has the same signature.
+    """
+    return readback_signature(f"{session_id}|{question}")
+
+
 def build_readback(shop_name: str, lines: list[ReadBackLine], order_total: float) -> str:
     """
     The sentence for an order, for example:
