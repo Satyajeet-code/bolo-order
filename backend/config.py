@@ -52,3 +52,14 @@ GOOGLE_GENAI_USE_ENTERPRISE = os.environ.get("GOOGLE_GENAI_USE_ENTERPRISE", "TRU
 # Voice agent (Gemini Live through ADK run_live).
 LIVE_MODEL = os.environ.get("LIVE_MODEL", "gemini-3.8-live")
 LIVE_VOICE_NAME = os.environ.get("LIVE_VOICE_NAME", "Kore")
+
+# --- Tally (A) ---
+# TallyPrime's XML API. It has no password, so it is only ever called from the PC that runs Tally (the Bolo Connector
+# sits there). TALLY_COMPANY is the exact company name; when it is empty Tally uses the company that is open.
+# TALLY_PERIOD_FROM / TALLY_PERIOD_TO (YYYY-MM-DD) are the financial year that order look-ups cover.
+TALLY_URL = os.environ.get("TALLY_URL", "http://localhost:9000")
+TALLY_COMPANY = os.environ.get("TALLY_COMPANY", "")
+TALLY_TIMEOUT_SECONDS = _int("TALLY_TIMEOUT_SECONDS", 30)
+TALLY_SALES_LEDGER = os.environ.get("TALLY_SALES_LEDGER", "Sales Account")
+TALLY_PERIOD_FROM = os.environ.get("TALLY_PERIOD_FROM", "2026-04-01")
+TALLY_PERIOD_TO = os.environ.get("TALLY_PERIOD_TO", "2027-03-31")

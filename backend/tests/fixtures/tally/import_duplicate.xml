@@ -1,0 +1,24 @@
+<!-- Real answer to the same create sent a second time: refused, no LINEERROR. Trimmed: only the IMPORTRESULT block is kept; the real response also carries a long CMPINFO block. -->
+<ENVELOPE>
+ <HEADER>
+  <VERSION>1</VERSION>
+  <STATUS>1</STATUS>
+ </HEADER>
+ <BODY>
+  <DATA>
+   <IMPORTRESULT>
+    <CREATED>0</CREATED>
+    <ALTERED>0</ALTERED>
+    <DELETED>0</DELETED>
+    <LASTVCHID>0</LASTVCHID>
+    <LASTMID>0</LASTMID>
+    <COMBINED>0</COMBINED>
+    <IGNORED>0</IGNORED>
+    <ERRORS>0</ERRORS>
+    <CANCELLED>0</CANCELLED>
+    <EXCEPTIONS>1</EXCEPTIONS>
+    <VCHNUMBER>BO-TEST-1</VCHNUMBER>
+   </IMPORTRESULT>
+  </DATA>
+ </BODY>
+</ENVELOPE>

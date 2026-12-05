@@ -1,0 +1,13 @@
+<!-- Shape of an export with no vouchers: an empty collection. -->
+<ENVELOPE>
+ <HEADER>
+  <VERSION>1</VERSION>
+  <STATUS>1</STATUS>
+ </HEADER>
+ <BODY>
+  <DATA>
+   <COLLECTION ISCMPDEPTYPE="Yes" CMPLOCUS="4" CMPDEPTYPE="64">
+   </COLLECTION>
+  </DATA>
+ </BODY>
+</ENVELOPE>
