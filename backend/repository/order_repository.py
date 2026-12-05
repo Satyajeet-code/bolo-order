@@ -92,7 +92,7 @@ class OrderRepository(BaseRepository):
         self, distributor_id: UUID, salesman_id: UUID, session_id: UUID
     ) -> asyncpg.Record | None:
         """
-        The call's latest order that can still be posted or that was posted (draft, approved, posting, posted), locked
+        The call's latest order that is open or was posted (draft, pending_approval, approved, posting, posted), locked
         until the transaction ends, or None when the call has none. A second post_order for the same order waits here
         and then finds it already posting or posted. The distribution and the salesman are part of the match.
         """
@@ -100,7 +100,7 @@ class OrderRepository(BaseRepository):
             """
             SELECT id, shop_name, status, number, readback_signature FROM orders
             WHERE session_id = $1 AND distributor_id = $2 AND salesman_id = $3
-              AND status IN ('draft', 'approved', 'posting', 'posted')
+              AND status IN ('draft', 'pending_approval', 'approved', 'posting', 'posted')
             ORDER BY created_at DESC, id DESC
             LIMIT 1
             FOR UPDATE
@@ -109,6 +109,42 @@ class OrderRepository(BaseRepository):
             distributor_id,
             salesman_id,
         )
+
+    async def lock_order_by_id(self, distributor_id: UUID, order_id: UUID) -> asyncpg.Record | None:
+        """An order of this distribution found by its id (the owner's page knows ids, not calls), locked; or None."""
+        return await self.fetch_one(
+            """
+            SELECT id, shop_name, status, number, readback_signature FROM orders
+            WHERE id = $1 AND distributor_id = $2
+            FOR UPDATE
+            """,
+            order_id,
+            distributor_id,
+        )
+
+    async def has_order_pending_approval(self, distributor_id: UUID, salesman_id: UUID, session_id: UUID) -> bool:
+        """Whether this call has an order held for the owner's decision (it must not start another meanwhile)."""
+        return bool(
+            await self.fetch_value(
+                """
+                SELECT 1 FROM orders
+                WHERE session_id = $1 AND distributor_id = $2 AND salesman_id = $3 AND status = 'pending_approval'
+                """,
+                session_id,
+                distributor_id,
+                salesman_id,
+            )
+        )
+
+    async def move_status(self, order_id: UUID, from_status: str, to_status: str) -> bool:
+        """
+        Moves an order from one status to the next one, only if it is in `from_status` now (the caller holds its lock).
+        The pairs used: draft -> pending_approval (held), pending_approval -> approved or draft (decided or expired).
+        """
+        moved = await self.fetch_value(
+            "UPDATE orders SET status = $3 WHERE id = $1 AND status = $2 RETURNING id", order_id, from_status, to_status
+        )
+        return moved is not None
 
     async def start_posting(self, order_id: UUID, number: str) -> str | None:
         """

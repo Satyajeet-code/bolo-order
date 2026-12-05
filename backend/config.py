@@ -74,3 +74,9 @@ TALLY_PERIOD_TO = os.environ.get("TALLY_PERIOD_TO", "2027-03-31")
 TALLY_VIA_CONNECTOR = _bool("TALLY_VIA_CONNECTOR", False)
 CONNECTOR_DEVICE_KEY = os.environ.get("CONNECTOR_DEVICE_KEY", "")
 CONNECTOR_KEY_MIN_LENGTH = 32
+
+# --- Approvals (A) ---
+# An order over the shop's credit limit waits for the owner. APPROVAL_WAIT_SECONDS is how long the owner has (and how
+# long the voice call waits for him); APPROVAL_POLL_SECONDS is how often the waiting call looks at the decision.
+APPROVAL_WAIT_SECONDS = _int("APPROVAL_WAIT_SECONDS", 600)
+APPROVAL_POLL_SECONDS = _int("APPROVAL_POLL_SECONDS", 2)

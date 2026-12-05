@@ -1,13 +1,14 @@
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 
 import { api, ApiError, type CreatedSalesman, type Salesman, type User } from "../api/ApiClient";
+import { ApprovalsSection } from "./ApprovalsSection";
 
 interface Props {
   user: User;
   onLogout: () => void;
 }
 
-/** The admin's screen: add salesmen and see who has been added. The dashboard and approvals come later. */
+/** The admin's screen: approve or reject the orders over a shop's credit limit, and add salesmen. The dashboard comes later. */
 export function AdminPage({ user, onLogout }: Props) {
   const [salesmen, setSalesmen] = useState<Salesman[]>([]);
   const [email, setEmail] = useState("");
@@ -63,6 +64,8 @@ export function AdminPage({ user, onLogout }: Props) {
           Log out
         </button>
       </header>
+
+      <ApprovalsSection />
 
       <form className="card" onSubmit={(event) => void add(event)}>
         <h2>Add a salesman</h2>

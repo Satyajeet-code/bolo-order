@@ -52,6 +52,7 @@ from schemas.tally import TallyOrder, TallyOrderDraft, TallyOrderLine
 from services.catalog_service import CatalogService
 from services.credit_service import CreditService
 from utils.errors import (
+    ApprovalPending,
     EmptyOrder,
     LineNotOnOrder,
     NeedsApproval,
@@ -117,6 +118,7 @@ class OrderService:
             TallyUnavailableError: Tally did not answer (or its breaker is open)
             TallyResponseError: Tally's answer could not be read
             OrderHasItems: the call's draft has items for another shop, so it cannot be moved to this one
+            ApprovalPending: the call's order is held for the owner's decision, so no other order is started now
             OrderNotSaved: the draft could not be saved (the database did not answer)
         """
         try:
@@ -151,6 +153,8 @@ class OrderService:
         try:
             async with self.database.acquire() as conn, conn.transaction():
                 repository = OrderRepository(self.request_id, conn)
+                if await repository.has_order_pending_approval(distributor_id, salesman_id, session_id):
+                    raise ApprovalPending("The call's order is held for the owner's decision")
                 draft = await repository.start_draft(distributor_id, salesman_id, session_id, shop.name, uuid7())
                 other_open = await repository.count_other_alive_orders(
                     distributor_id, shop.name, session_id, self.DUPLICATE_WINDOW_MINUTES
@@ -366,9 +370,40 @@ class OrderService:
             TallyUnavailableError: Tally did not answer; the order stays 'posting', call again
             TallyResponseError: Tally's answer could not be read, or it did not create the order and gave no reason
             OrderNotSaved: the database did not answer; if the order is already in Tally, call again to finish it
+            ApprovalPending: the order is held for the owner's decision
         """
-        order, rows = await self._load_order_to_post(distributor_id, salesman_id, session_id)
+
+        async def locate(conn):
+            return await self._lock_order_to_post(conn, distributor_id, salesman_id, session_id, self.request_id)
+
+        return await self._post(locate, distributor_id, approved_only=False)
+
+    async def post_approved(self, distributor_id: UUID, order_id: UUID) -> PostOrderResult:
+        """
+        Posts an order the owner approved, found by its id (the owner's click does not come from the call, which may
+        be over). Same rules and same safety as post(); an order that is not approved is refused.
+
+        Raises:
+            NoOrderStarted: there is no approved order with this id in this distribution
+            (and everything post() raises, except NeedsApproval: the owner's approval is the answer to it)
+        """
+
+        async def locate(conn):
+            row = await OrderRepository(self.request_id, conn).lock_order_by_id(distributor_id, order_id)
+            if row is None:
+                raise NoOrderStarted("There is no such order")
+            return dict(row), await OrderLineRepository(self.request_id, conn).list_lines(row["id"])
+
+        return await self._post(locate, distributor_id, approved_only=True)
+
+    async def _post(self, locate, distributor_id: UUID, approved_only: bool) -> PostOrderResult:
+        """The posting of the order that `locate` finds (a coroutine that locks it inside a transaction)."""
+        order, rows = await self._load_order_to_post(locate)
         total = round(sum(row["line_total"] for row in rows), 2)
+        if order["status"] == "pending_approval":
+            raise ApprovalPending("The order is held for the owner's decision")
+        if approved_only and order["status"] not in ("approved", "posting", "posted"):
+            raise NoOrderStarted("The order is not approved")
         if order["status"] == "posted":
             return self._posted(order, rows, already_posted=True)
         if not rows:
@@ -376,9 +411,9 @@ class OrderService:
             raise EmptyOrder("The order has no items")
 
         if order["status"] != "posting":  # a posting order was checked before it was numbered: only finish it
-            self._require_read_back(order, rows)
-            await self._require_allowed(order, rows, total, distributor_id, salesman_id, session_id)
-            order, rows = await self._begin_posting(distributor_id, salesman_id, session_id)
+            self.require_read_back(order, rows)
+            await self._require_allowed(order, rows, total)
+            order, rows = await self._begin_posting(locate, distributor_id)
             if order["status"] == "posted":  # another request got there while this one was checking
                 return self._posted(order, rows, already_posted=True)
 
@@ -420,30 +455,22 @@ class OrderService:
         rows = await OrderLineRepository(request_id, conn).list_lines(row["id"])
         return dict(row), rows
 
-    async def _load_order_to_post(self, distributor_id: UUID, salesman_id: UUID, session_id: UUID):
+    async def _load_order_to_post(self, locate):
         try:
             async with self.database.acquire() as conn, conn.transaction():
-                return await self._lock_order_to_post(conn, distributor_id, salesman_id, session_id, self.request_id)
+                return await locate(conn)
         except (asyncpg.PostgresError, OSError, TimeoutError, RuntimeError) as e:  # RuntimeError: the pool is not open
             logger.error("request_id: '%s' The order was not read", self.request_id, exc_info=safe_exc_info(e))
             raise OrderNotSaved("The order could not be read") from None
 
-    def _require_read_back(self, order: dict[str, Any], rows: list[Any]) -> None:
+    def require_read_back(self, order: dict[str, Any], rows: list[Any]) -> None:
         """The order as it is now must be the one whose sentence was last read back to the salesman."""
         sentence = self._read_back_of(order["shop_name"], rows).readback_text
         if order["readback_signature"] != readback_signature(sentence):
             logger.info("request_id: '%s' Post refused: the order was not read back as it is", self.request_id)
             raise NotReadBack("The order was not read back as it is now")
 
-    async def _require_allowed(
-        self,
-        order: dict[str, Any],
-        rows: list[Any],
-        total: float,
-        distributor_id: UUID,
-        salesman_id: UUID,
-        session_id: UUID,
-    ) -> None:
+    async def _require_allowed(self, order: dict[str, Any], rows: list[Any], total: float) -> None:
         """
         Stock and credit are checked again now, at the moment of posting (what was true when each line was set may
         not be any more). An order the owner approved skips the credit rule: that is what the approval is for.
@@ -473,7 +500,7 @@ class OrderService:
                 logger.info("request_id: '%s' Post refused: the order is over the credit limit", self.request_id)
                 raise NeedsApproval("The order does not fit the credit limit")
 
-    async def _begin_posting(self, distributor_id: UUID, salesman_id: UUID, session_id: UUID):
+    async def _begin_posting(self, locate, distributor_id: UUID):
         """
         Locks the order again, checks it has not changed since it was read back, gives it its number and moves it to
         'posting'. Returns the order and its lines. If another request already moved it on, that order is returned
@@ -481,14 +508,14 @@ class OrderService:
         """
         try:
             async with self.database.acquire() as conn, conn.transaction():
-                order, rows = await self._lock_order_to_post(
-                    conn, distributor_id, salesman_id, session_id, self.request_id
-                )
+                order, rows = await locate(conn)
                 if order["status"] in ("posting", "posted"):
                     return order, rows
+                if order["status"] == "pending_approval":
+                    raise ApprovalPending("The order is held for the owner's decision")
                 if not rows:
                     raise EmptyOrder("The order has no items")
-                self._require_read_back(order, rows)  # a change between the check and the lock is refused here
+                self.require_read_back(order, rows)  # a change between the check and the lock is refused here
                 number = await DistributorRepository(self.request_id, conn).next_order_number(distributor_id)
                 number = await OrderRepository(self.request_id, conn).start_posting(order["id"], number)
                 if number is None:
@@ -546,9 +573,10 @@ class OrderService:
     @staticmethod
     def _is_this_order(held: TallyOrder, order: dict[str, Any], rows: list[Any]) -> bool:
         """Whether the order Tally holds under our number is ours: the same shop and the same products and packets."""
-        ours = sorted((row["item_name"].casefold(), float(row["packets"])) for row in rows)
-        theirs = sorted((line.item_name.casefold(), line.quantity) for line in held.lines)
-        return not held.is_cancelled and held.party_name.casefold() == order["shop_name"].casefold() and ours == theirs
+        ours = sorted((row["item_name"].strip().casefold(), float(row["packets"])) for row in rows)
+        theirs = sorted((line.item_name.strip().casefold(), line.quantity) for line in held.lines)
+        same_shop = held.party_name.strip().casefold() == order["shop_name"].strip().casefold()
+        return not held.is_cancelled and same_shop and ours == theirs
 
     async def _take_new_number(self, order_id: UUID, distributor_id: UUID) -> str:
         try:

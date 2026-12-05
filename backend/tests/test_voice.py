@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from google.genai import types
 from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
@@ -23,6 +24,15 @@ def _salesman(role: str = "salesman") -> UserResponse:
     return UserResponse(
         id=uuid4(), email="s@example.com", role=role, distributor_id=uuid4(), distributor_name="Sharma Distributors"
     )
+
+
+def _name(tool) -> str:
+    """A tool is a plain function, or an ADK FunctionTool made from one (the non-blocking one)."""
+    return getattr(tool, "name", None) or tool.__name__
+
+
+def _doc(tool) -> str:
+    return getattr(tool, "func", tool).__doc__
 
 
 class FakeWebSocket:
@@ -177,7 +187,7 @@ async def test_a_call_gives_the_model_its_tools():
     service = VoiceSessionService(request_id="test", runner_factory=runner_factory)
     await asyncio.wait_for(service.run(FakeWebSocket([{"type": "websocket.disconnect"}]), _salesman()), timeout=5)
 
-    assert [tool.__name__ for tool in agents[0].tools] == [
+    assert [_name(tool) for tool in agents[0].tools] == [
         "find_shop",
         "find_product",
         "check_stock",
@@ -187,7 +197,18 @@ async def test_a_call_gives_the_model_its_tools():
         "remove_line",
         "get_readback",
         "post_order",
+        "request_approval",
     ]
+
+
+def test_the_approval_tool_is_the_one_that_runs_in_the_background_and_answers_when_the_agent_is_idle():
+    """It waits for the owner, which takes minutes: the others answer at once and stay blocking."""
+    by_name = {_name(tool): tool for tool in VoiceSessionService.TOOLS}
+
+    waiting = by_name["request_approval"]
+    assert waiting.behavior == types.Behavior.NON_BLOCKING
+    assert waiting.response_scheduling == types.FunctionResponseScheduling.WHEN_IDLE
+    assert [name for name, tool in by_name.items() if getattr(tool, "behavior", None)] == ["request_approval"]
 
 
 async def test_the_call_puts_the_salesman_in_the_session_state_so_the_tools_know_who_is_calling():
@@ -208,7 +229,7 @@ def test_the_prompt_tells_the_model_how_to_use_the_tools_and_not_to_trust_their_
     instruction = GeminiLiveIntegration(request_id="test").build_agent("Sharma Distributors").instruction
 
     # every tool is named, and the three answers of a find are covered
-    for needed in [tool.__name__ for tool in VoiceSessionService.TOOLS] + ["accept", "ask", "retry"]:
+    for needed in [_name(tool) for tool in VoiceSessionService.TOOLS] + ["accept", "ask", "retry"]:
         assert needed in instruction
     flat = " ".join(instruction.split())  # the text with its line breaks and indents folded into single spaces
 
@@ -216,7 +237,8 @@ def test_the_prompt_tells_the_model_how_to_use_the_tools_and_not_to_trust_their_
     assert "Never make up, guess, work out, estimate or round a name or a number" in flat  # all numbers: tools only
     assert "An order is placed only when post_order succeeds" in flat  # the model cannot claim a placed order
     assert "The only order number you may say is the order_number of that result" in flat
-    assert "needs the owner's approval, it stays a draft and nothing is sent" in flat  # over the limit: not placed
+    assert "then call request_approval" in flat  # over the limit the owner decides, never the model
+    assert "the owner did not allow it, the order is a draft again and nothing is sent" in flat
     assert "call find_shop with only the name" in flat  # no filler words in a lookup
     assert "call check_credit again and answer from the new result, never from an earlier one" in flat
     assert "order_fits" in flat  # whether an order fits is the tool's answer, not the model's
@@ -246,7 +268,7 @@ def test_a_tool_description_says_what_the_tool_does_and_returns_and_gives_no_ord
     behaviour = ("Call this", "Tell him", "Do not decide", "Never say", "Never work out", "Never guess", "ask him")
     for tool in VoiceSessionService.TOOLS:
         for phrase in behaviour:
-            assert phrase.casefold() not in tool.__doc__.casefold(), f"{tool.__name__}: {phrase!r}"
+            assert phrase.casefold() not in _doc(tool).casefold(), f"{_name(tool)}: {phrase!r}"
 
 
 async def test_the_controller_refuses_a_browser_that_is_not_logged_in(monkeypatch):

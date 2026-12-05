@@ -249,3 +249,80 @@ body {
   border-bottom: 1px solid var(--line);
   word-break: break-all;
 }
+
+/* The owner's list of orders that wait for his decision */
+.notice {
+  margin: 0;
+  padding: 10px;
+  background: #ecfdf5;
+  border: 1px solid #99f6e4;
+  border-radius: 8px;
+}
+
+.approvals {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.approval {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.approval-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.approval-lines {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.approval-lines li {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.approval-total {
+  margin: 0;
+  font-weight: 600;
+}
+
+.button-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.button-row .hint {
+  margin: 0;
+}
+
+.secondary-button {
+  margin-top: 4px;
+  padding: 12px;
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--red);
+  background: #fff;
+  border: 1px solid var(--red);
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+.secondary-button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
