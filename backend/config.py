@@ -107,3 +107,10 @@ OUTBOX_WORKER_ENABLED = _bool("OUTBOX_WORKER_ENABLED", True)
 OUTBOX_POLL_SECONDS = _int("OUTBOX_POLL_SECONDS", 2)
 OUTBOX_LEASE_SECONDS = _int("OUTBOX_LEASE_SECONDS", 120)
 OUTBOX_HANDLER_TIMEOUT_SECONDS = _int("OUTBOX_HANDLER_TIMEOUT_SECONDS", 60)
+
+# --- Tally voucher date (A) ---
+# The date an order is given in Tally. Empty means today (what a licensed TallyPrime wants). TallyPrime EDU (the free
+# educational mode) only takes vouchers dated the 1st, 2nd or last day of a month and refuses any other day, so for an
+# EDU demo set this to one of those days, as YYYY-MM-DD (for example 2026-12-02). Orders, the price in force and the
+# "already an order today" warning then all use this date.
+TALLY_VOUCHER_DATE = os.environ.get("TALLY_VOUCHER_DATE", "").strip()

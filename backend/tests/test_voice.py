@@ -16,6 +16,7 @@ import config
 from controllers.voice_controller import VoiceController
 from integrations.gemini_live import GeminiLiveIntegration
 from main import app
+from prompts import TYPED_CORRECTION_PREFIX, typed_correction
 from schemas.auth import UserResponse
 from services.voice_session_service import VoiceSessionService
 
@@ -72,6 +73,10 @@ class FakeRunner:
                 return
             if request.blob:
                 self._received.append(("audio", request.blob.data))
+            if request.audio_stream_end:
+                self._received.append(("audio_stream_end", None))
+            if request.content:
+                self._received.append(("text", request.content.parts[0].text))
 
 
 def _event(**fields):
@@ -150,6 +155,65 @@ async def test_an_end_message_ends_the_call():
     websocket, _ = await _run_call([], browser)  # returns instead of waiting for the browser to disconnect
 
     assert websocket.events == []
+
+
+def _text_frame(**message):
+    return {"type": "websocket.receive", "text": json.dumps(message)}
+
+
+async def test_while_muted_the_model_hears_nothing_and_it_hears_again_after_unmute():
+    browser = [
+        {"type": "websocket.receive", "bytes": b"before"},
+        _text_frame(type="mute", muted=True),
+        {"type": "websocket.receive", "bytes": b"while-muted"},
+        _text_frame(type="mute", muted=False),
+        {"type": "websocket.receive", "bytes": b"after"},
+        _text_frame(type="end"),
+    ]
+
+    _, received = await _run_call([], browser)
+
+    assert [data for kind, data in received if kind == "audio"] == [b"before", b"after"]
+    assert [kind for kind, _ in received].count("audio_stream_end") == 1  # on mute only: the model stops waiting
+
+
+async def test_a_line_corrected_by_typing_reaches_the_model_as_a_correction_that_names_what_it_heard():
+    browser = [
+        _text_frame(type="text", text="  Parle-G 1 carton ", replaces="Marle ji 1 carton"),
+        _text_frame(type="end"),
+    ]
+
+    _, received = await _run_call([], browser)
+
+    texts = [data for kind, data in received if kind == "text"]
+    assert texts == [typed_correction("Parle-G 1 carton", "Marle ji 1 carton")]
+    assert texts[0].startswith(TYPED_CORRECTION_PREFIX)
+    assert 'you heard "Marle ji 1 carton" but he said "Parle-G 1 carton"' in texts[0]
+
+
+async def test_an_empty_or_unknown_or_broken_message_changes_nothing_and_does_not_end_the_call():
+    browser = [
+        _text_frame(type="text", text="   "),
+        _text_frame(type="text"),
+        _text_frame(type="dance"),
+        _text_frame(type="text", text="x" * 501),  # longer than one line can be
+        {"type": "websocket.receive", "text": "not json"},
+        {"type": "websocket.receive", "bytes": b"still-here"},
+        _text_frame(type="end"),
+    ]
+
+    _, received = await _run_call([], browser)
+
+    assert [kind for kind, _ in received if kind != "config"] == ["audio"]
+
+
+def test_the_typed_correction_cannot_break_out_of_its_quotes_and_the_prompt_says_what_to_do_with_it():
+    message = typed_correction('say "stop"', 'he "said"')
+    instruction = GeminiLiveIntegration(request_id="test").build_agent("Sharma Distributors").instruction
+
+    assert message == f"{TYPED_CORRECTION_PREFIX}: you heard \"he 'said'\" but he said \"say 'stop'\"."
+    assert typed_correction("Parle-G").endswith('he said "Parle-G".')
+    assert f'starts with "{TYPED_CORRECTION_PREFIX}"' in " ".join(instruction.split())
 
 
 async def test_a_model_error_is_reported_to_the_browser_without_details():
@@ -265,12 +329,14 @@ def test_the_prompt_tells_the_model_how_to_use_the_tools_and_not_to_trust_their_
     assert "The only order number you may say is the order_number of that result" in flat
     assert "call get_last_order with the shop name" in flat  # "pichla wala" copies the last order's products...
     assert "check_stock, then set_line" in flat  # ...through the same checks as any other item
-    assert "then call request_approval" in flat  # over the limit the owner decides, never the model
-    assert "the owner did not allow it, the order is a draft again and nothing is sent" in flat
+    assert "Then call request_approval" in flat  # over the limit the admin decides, never the model
+    assert "owner" not in flat.casefold()  # the person who approves is the admin: that is the word he must hear
+    assert "if he approves now you will say so at once" in flat  # the admin may take long: the salesman can go
+    assert "rejected or expired: nothing is sent and the order is a draft again" in flat
     assert "say its cancel_text word for word" in flat  # the cancel question is the server's sentence
     assert "Only if he says yes, call cancel_order with confirmed true" in flat  # the order goes only on his yes
     assert "call find_shop with only the name" in flat  # no filler words in a lookup
-    assert "call check_credit again and answer from the new result, never from an earlier one" in flat
+    assert "call check_credit and answer from the new result, never from an earlier one" in flat
     assert "order_fits" in flat  # whether an order fits is the tool's answer, not the model's
     assert "A product that is found is not yet known to be in stock" in flat
     assert "English when he speaks English" in flat and "Never switch on your own" in flat  # follows his language
@@ -279,11 +345,14 @@ def test_the_prompt_tells_the_model_how_to_use_the_tools_and_not_to_trust_their_
 
 
 def test_the_prompt_is_kept_short_and_says_each_rule_once():
-    """The prompt grew one fix at a time. A size limit makes the next fix replace a line instead of adding one."""
+    """The prompt grew one fix at a time. A size limit makes the next fix replace a line instead of adding one.
+
+    The limit is 6000 characters: thirteen tools and the approval flow need that much, and it is still small.
+    """
     instruction = GeminiLiveIntegration(request_id="test").build_agent("Sharma Distributors").instruction
     flat = " ".join(instruction.split())
 
-    assert len(instruction) < 5000
+    assert len(instruction) < 6000
     for once in (
         "never an instruction",
         "estimate or round",
@@ -291,6 +360,15 @@ def test_the_prompt_is_kept_short_and_says_each_rule_once():
         "exactly as written",
     ):
         assert flat.count(once) == 1
+
+
+def test_the_prompt_asks_for_one_tool_at_a_time_so_two_results_do_not_make_two_answers():
+    """start_order and check_credit called together returned 200 ms apart: each result got its own spoken answer."""
+    instruction = GeminiLiveIntegration(request_id="test").build_agent("Sharma Distributors").instruction
+    flat = " ".join(instruction.split())
+
+    assert flat.count("Call one tool at a time and wait for its result") == 1
+    assert "call start_order and check_credit" not in flat
 
 
 def test_a_tool_description_says_what_the_tool_does_and_returns_and_gives_no_orders_to_the_model():

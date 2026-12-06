@@ -36,15 +36,15 @@ logger = AppLogger.get_logger(__file__)
 
 async def request_approval(tool_context: ToolContext | None = None) -> dict[str, Any]:
     """
-    Asks the owner to approve this call's order, which does not fit the shop's credit limit, and waits for his
-    decision (at most 10 minutes). Only the owner can decide, on his own page. While it waits the order cannot be
-    changed. When the owner approves, the order is sent to Tally by code. Asked again, it waits on the same request.
+    Asks the admin to approve this call's order, which does not fit the shop's credit limit, and waits for his
+    decision (at most 10 minutes). Only the admin can decide, on his own page. While it waits the order cannot be
+    changed. When the admin approves, the order is sent to Tally by code. Asked again, it waits on the same request.
 
     Returns:
         {"status": "success", "decision": "approved" | "rejected" | "expired", "order_number": ... | null,
         "posted": true | false} or {"status": "error", "error_message": ..., "retryable": ...}. "decision" approved
         with "posted" true: the order is in Tally under "order_number"; with "posted" false it is approved and still
-        being sent. "rejected": the owner said no, and the order is a draft again. "expired": nobody decided in time,
+        being sent. "rejected": the admin said no, and the order is a draft again. "expired": nobody decided in time,
         and the order is a draft again. The errors: "no_order_started", "order_is_empty", "not_read_back" (the order was
         not read back as it is now), "approval_not_needed" (the order fits the credit limit), "unknown_shop",
         "tally_unreachable", "tally_error" and "order_not_saved".
