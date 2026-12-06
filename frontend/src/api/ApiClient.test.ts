@@ -82,7 +82,7 @@ describe("ApiClient", () => {
   it("reads the dashboard with a plain GET and no body", async () => {
     const answer = {
       tiles: { posted_today: 3, needed_approval_today: 1, cancelled_today: 0, held_now: 0, value_today: 7020 },
-      answer_speed: { without_tools: { count: 0, p50_ms: null, p95_ms: null }, turns_total: 0, turns_late: 0 },
+      answer_speed: { without_tools: { count: 0, p50_ms: null, p95_ms: null }, turns_total: 0, turns_late: 0, turns_unmeasurable: 0 },
       trace: [],
     };
     const { fetchImpl, client } = setup(reply(200, answer));

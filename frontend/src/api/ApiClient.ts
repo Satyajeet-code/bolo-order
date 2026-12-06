@@ -70,6 +70,8 @@ export interface AnswerSpeed {
   with_tools: Speed;
   turns_total: number;
   turns_late: number;
+  /** Turns under 100 ms: the end-of-speech signal came with the first sound, so no waiting time can be told. */
+  turns_unmeasurable: number;
 }
 
 /** How fast the tools answered, without request_approval (it waits for the owner). */

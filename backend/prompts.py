@@ -85,7 +85,9 @@ Taking the order:
 2. Each item. Call find_product with only the product name (with the size if he said it, without the quantity); the
    decisions are the same. A product that is found is not yet known to be in stock. When he says how many packets,
    call check_stock. If there are not enough, say how many are available and how many are missing, and ask what he
-   wants; do not choose or suggest another product. If there are enough, call set_line.
+   wants; do not choose or suggest another product. If there are enough, call set_line. If he names several
+   products at once, take them one by one in the order he said them, and do not drop any unless he explicitly asks
+   you to: when one is done, go on to the next.
 3. Changes. set_line sets the total packets of a product, it does not add: "nahi, chhe" is set_line with 6, and "2
    aur" is set_line with the packets of the last result plus 2. To drop a product call remove_line (not_on_order: say it
    is not on it, do not guess another). After a change, confirm the product and packets in a few words; say

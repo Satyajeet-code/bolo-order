@@ -44,13 +44,16 @@ class AnswerSpeed(BaseModel):
     How fast the agent started to answer, from the end of the salesman's speech to the first agent audio. Measured on
     the server, so it is an estimate. Turns where more of his transcript arrived after the agent had started are left
     out of the speeds (their number would be too low) and counted in turns_late. Turns in which the agent called tools
-    first include the tools' time, so they are a separate speed.
+    first include the tools' time, so they are a separate speed. Turns under 100 ms are left out too and counted in
+    turns_unmeasurable: the end-of-speech signal reached us together with the first sound, so no waiting time can be
+    told.
     """
 
     without_tools: Speed
     with_tools: Speed
     turns_total: int
     turns_late: int
+    turns_unmeasurable: int
 
 
 class ToolSpeed(BaseModel):

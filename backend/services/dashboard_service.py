@@ -8,8 +8,9 @@ called. Only counts, money, milliseconds, tool names and order numbers are read:
 The rules:
 - The day is the distributor's day: midnight to midnight in TIME_ZONE (India). Speeds cover the last RECENT_HOURS hours.
 - The speeds are medians (p50) and slow ends (p95), computed by the database. A turn whose transcript arrived late is
-  left out of the answer speeds (its number is too low). request_approval is left out of the tool speeds (it waits for
-  the owner, which takes minutes).
+  left out of the answer speeds (its number is too low), and so is a turn under MIN_MEASURABLE_MS (the end-of-speech
+  signal came together with the first sound: no real time can be told). request_approval is left out of the tool
+  speeds (it waits for the admin, which takes minutes).
 - A distribution sees only its own rows.
 """
 
@@ -38,6 +39,7 @@ class DashboardService:
 
     TIME_ZONE = "Asia/Kolkata"
     RECENT_HOURS = 24  # how far back the speeds look
+    MIN_MEASURABLE_MS = 100  # a turn faster than this is not a real answer time (its end-of-speech signal came late)
     TRACE_ROWS = 20  # how many tool calls the live trace shows
 
     def __init__(self, request_id: str, database: Database | None = None):
@@ -60,7 +62,7 @@ class DashboardService:
             async with self.database.acquire() as conn:
                 repository = DashboardRepository(self.request_id, conn)
                 tiles = await repository.tiles(distributor_id, self.TIME_ZONE)
-                answers = await repository.answer_speed(distributor_id, self.RECENT_HOURS)
+                answers = await repository.answer_speed(distributor_id, self.RECENT_HOURS, self.MIN_MEASURABLE_MS)
                 tools = await repository.tool_speed(distributor_id, self.RECENT_HOURS)
                 trace = await repository.latest_tool_calls(distributor_id, self.TRACE_ROWS)
         except (asyncpg.PostgresError, OSError, TimeoutError, RuntimeError) as e:  # RuntimeError: the pool is not open
@@ -80,6 +82,7 @@ class DashboardService:
                 with_tools=self._speed(answers["tools_count"], answers["tools_p50"], answers["tools_p95"]),
                 turns_total=answers["turns_total"],
                 turns_late=answers["turns_late"],
+                turns_unmeasurable=answers["turns_unmeasurable"],
             ),
             tool_speed=ToolSpeed(
                 speed=self._speed(tools["tool_calls"], tools["p50"], tools["p95"]),

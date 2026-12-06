@@ -362,6 +362,15 @@ def test_the_prompt_is_kept_short_and_says_each_rule_once():
         assert flat.count(once) == 1
 
 
+def test_the_prompt_says_to_take_several_products_one_by_one_and_drop_none_unless_he_asks():
+    """He said Surf Excel and Parle-G in one sentence and the agent dealt with Surf Excel only."""
+    instruction = GeminiLiveIntegration(request_id="test").build_agent("Sharma Distributors").instruction
+    flat = " ".join(instruction.split())
+
+    assert flat.count("take them one by one in the order he said them") == 1
+    assert "do not drop any unless he explicitly asks you to: when one is done, go on to the next" in flat
+
+
 def test_the_prompt_asks_for_one_tool_at_a_time_so_two_results_do_not_make_two_answers():
     """start_order and check_credit called together returned 200 ms apart: each result got its own spoken answer."""
     instruction = GeminiLiveIntegration(request_id="test").build_agent("Sharma Distributors").instruction
