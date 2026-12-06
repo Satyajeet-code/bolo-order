@@ -46,31 +46,35 @@ class DashboardRepository(BaseRepository):
             time_zone,
         )
 
-    async def answer_speed(self, distributor_id: UUID, hours: int) -> asyncpg.Record:
+    async def answer_speed(self, distributor_id: UUID, hours: int, min_measurable_ms: int) -> asyncpg.Record:
         """
-        The turns of the last `hours` hours: how many, how many were late, and the median and p95 of the others,
-        with and without tools. A turn whose transcript arrived late is not in the speeds.
+        The turns of the last `hours` hours: how many, how many were late, how many could not be measured, and the
+        median and p95 of the others, with and without tools. A turn whose transcript arrived late is not in the
+        speeds. Neither is a turn under `min_measurable_ms`: the model's end-of-speech signal reached us in the same
+        burst as its first sound, so the 1 ms or so it shows is not a time the salesman waited.
         """
         return await self.fetch_one(
             """
             SELECT
               count(*) AS turns_total,
               count(*) FILTER (WHERE late_transcript) AS turns_late,
-              count(*) FILTER (WHERE NOT late_transcript AND NOT had_tools) AS plain_count,
+              count(*) FILTER (WHERE NOT late_transcript AND ttft_ms < $3) AS turns_unmeasurable,
+              count(*) FILTER (WHERE NOT late_transcript AND ttft_ms >= $3 AND NOT had_tools) AS plain_count,
               percentile_cont(0.5) WITHIN GROUP (ORDER BY ttft_ms)
-                FILTER (WHERE NOT late_transcript AND NOT had_tools) AS plain_p50,
+                FILTER (WHERE NOT late_transcript AND ttft_ms >= $3 AND NOT had_tools) AS plain_p50,
               percentile_cont(0.95) WITHIN GROUP (ORDER BY ttft_ms)
-                FILTER (WHERE NOT late_transcript AND NOT had_tools) AS plain_p95,
-              count(*) FILTER (WHERE NOT late_transcript AND had_tools) AS tools_count,
+                FILTER (WHERE NOT late_transcript AND ttft_ms >= $3 AND NOT had_tools) AS plain_p95,
+              count(*) FILTER (WHERE NOT late_transcript AND ttft_ms >= $3 AND had_tools) AS tools_count,
               percentile_cont(0.5) WITHIN GROUP (ORDER BY ttft_ms)
-                FILTER (WHERE NOT late_transcript AND had_tools) AS tools_p50,
+                FILTER (WHERE NOT late_transcript AND ttft_ms >= $3 AND had_tools) AS tools_p50,
               percentile_cont(0.95) WITHIN GROUP (ORDER BY ttft_ms)
-                FILTER (WHERE NOT late_transcript AND had_tools) AS tools_p95
+                FILTER (WHERE NOT late_transcript AND ttft_ms >= $3 AND had_tools) AS tools_p95
             FROM voice_turns
             WHERE distributor_id = $1 AND created_at > now() - make_interval(hours => $2)
             """,
             distributor_id,
             hours,
+            min_measurable_ms,
         )
 
     async def tool_speed(self, distributor_id: UUID, hours: int) -> asyncpg.Record:
@@ -79,7 +83,10 @@ class DashboardRepository(BaseRepository):
             """
             SELECT
               count(*) AS tool_calls,
-              count(*) FILTER (WHERE status = 'error') AS tool_errors,
+              -- needs_approval is the rules sending an over-limit order to the admin, not a failure
+              count(*) FILTER (
+                WHERE status = 'error' AND error_message IS DISTINCT FROM 'needs_approval'
+              ) AS tool_errors,
               percentile_cont(0.5) WITHIN GROUP (ORDER BY duration_ms) AS p50,
               percentile_cont(0.95) WITHIN GROUP (ORDER BY duration_ms) AS p95
             FROM tool_calls

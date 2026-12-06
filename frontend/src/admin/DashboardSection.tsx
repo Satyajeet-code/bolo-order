@@ -113,6 +113,8 @@ export function DashboardSection() {
             speech to the first sound, so it is an estimate.
             {answers.turns_late > 0 &&
               ` ${answers.turns_late} of ${answers.turns_total} turns are left out: his words reached us late.`}
+            {answers.turns_unmeasurable > 0 &&
+              ` ${answers.turns_unmeasurable} turns are left out: the answer came together with the end of his speech, so no waiting time can be told.`}
           </p>
 
           <h3>Live trace</h3>
@@ -133,7 +135,7 @@ export function DashboardSection() {
               </thead>
               <tbody>
                 {dashboard.trace.map((row, index) => (
-                  <tr key={`${row.created_at}-${index}`} className={row.status === "error" ? "trace-error" : undefined}>
+                  <tr key={`${row.created_at}-${index}`} className={row.status === "error" && row.error_message !== "needs_approval" ? "trace-error" : undefined}>
                     <td>{traceTime(row.created_at)}</td>
                     <td>{row.tool}</td>
                     <td>{traceResult(row.status, row.error_message)}</td>

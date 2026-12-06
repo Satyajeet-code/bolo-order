@@ -224,6 +224,36 @@ async def test_how_fast_the_agent_answers_leaves_out_late_turns_and_old_ones_and
     assert (answers.without_tools.count, answers.without_tools.p50_ms, answers.without_tools.p95_ms) == (5, 600, 1340)
     assert (answers.with_tools.count, answers.with_tools.p50_ms, answers.with_tools.p95_ms) == (2, 2500, 2950)
     assert (answers.turns_total, answers.turns_late) == (8, 1)  # the turn from 30 hours ago is not counted at all
+    assert answers.turns_unmeasurable == 0
+
+
+@needs_database
+async def test_turns_under_100_ms_are_not_real_answer_times_so_they_are_counted_but_not_averaged(database):
+    """The end-of-speech signal came in the same burst as the first sound: a 1 ms 'median' told nothing."""
+    team = await make_distribution(database)
+    await seed_busy_day(database, team)
+    for ttft in (1, 1, 1, 99):
+        await add_turn(database, team, ttft)
+    await add_turn(database, team, 1, had_tools=True)
+    await add_turn(database, team, 1, late=True)  # late, and also tiny: it is counted as late only
+
+    answers = (await DashboardService("test", database).get(team[0])).answer_speed
+
+    assert (answers.without_tools.count, answers.without_tools.p50_ms, answers.without_tools.p95_ms) == (5, 600, 1340)
+    assert (answers.with_tools.count, answers.with_tools.p50_ms) == (2, 2500)  # the numbers did not move
+    assert (answers.turns_unmeasurable, answers.turns_late, answers.turns_total) == (5, 2, 14)
+
+
+@needs_database
+async def test_when_every_turn_is_unmeasurable_there_is_no_speed_rather_than_a_fake_one(database):
+    team = await make_distribution(database)
+    for _ in range(3):
+        await add_turn(database, team, 1)
+
+    answers = (await DashboardService("test", database).get(team[0])).answer_speed
+
+    assert (answers.without_tools.count, answers.without_tools.p50_ms) == (0, None)
+    assert answers.turns_unmeasurable == 3
 
 
 @needs_database
@@ -235,6 +265,20 @@ async def test_how_fast_the_tools_answer_leaves_out_the_owners_wait_and_old_call
 
     assert (tools.speed.count, tools.speed.p50_ms, tools.speed.p95_ms) == (5, 300, 880)
     assert (tools.tool_calls, tools.tool_errors) == (5, 1)
+
+
+@needs_database
+async def test_an_order_sent_to_the_admin_is_not_counted_as_a_refused_call_but_a_real_failure_is(database):
+    """needs_approval is the rules doing their job: it must not look like a failure on the dashboard."""
+    team = await make_distribution(database)
+    await add_tool_call(database, team, "post_order", "error", 400, 10, "needs_approval")
+    await add_tool_call(database, team, "post_order", "error", 400, 20, "needs_approval")
+    await add_tool_call(database, team, "post_order", "error", 400, 30, "not_read_back")
+    await add_tool_call(database, team, "post_order", "error", 400, 40)  # an error with no code
+
+    tools = (await DashboardService("test", database).get(team[0])).tool_speed
+
+    assert (tools.tool_calls, tools.tool_errors) == (4, 2)
 
 
 @needs_database
