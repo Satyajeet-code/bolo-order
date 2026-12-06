@@ -12,6 +12,7 @@ shop's last order from Tally, post_order sends the order to Tally, cancel_order 
 request_approval (tools/approval_tools.py) waits for the owner. The call itself never holds a database connection: a
 tool borrows one for its own short write. Nothing from the conversation (transcript, audio) is saved. Each tool
 call is timed and saved for the owner's dashboard (tools/tool_trace.py): its name, result status and duration only.
+So is how long the agent takes to start answering each turn (services/voice_turn_timer.py): milliseconds and flags.
 Transcripts and audio are personal data: never logged.
 """
 
@@ -31,6 +32,7 @@ import config
 from integrations.gemini_live import GeminiLiveIntegration
 from schemas.auth import UserResponse
 from schemas.voice import VoiceServerEvent
+from services.voice_turn_timer import VoiceTurnTimer
 from tools.approval_tools import request_approval_tool
 from tools.catalog_tools import find_product, find_shop
 from tools.credit_tools import check_credit
@@ -108,14 +110,18 @@ class VoiceSessionService:
         )
         await self._create_session(runner, salesman, session_id)
 
+        turn_timer = VoiceTurnTimer(self.request_id, salesman.distributor_id, salesman.id, uuid.UUID(session_id))
         upload = asyncio.create_task(self._upload(websocket, queue))
-        download = asyncio.create_task(self._download(websocket, runner, queue, str(salesman.id), session_id))
+        download = asyncio.create_task(
+            self._download(websocket, runner, queue, str(salesman.id), session_id, turn_timer)
+        )
         done, pending = await asyncio.wait({upload, download}, return_when=asyncio.FIRST_COMPLETED)
 
         queue.close()
         for task in pending:
             task.cancel()
         await tool_trace.flush()  # the last tool calls are saved before the call is over
+        await turn_timer.flush()  # and the turn under way, if the agent had started to answer it
         for task in done:
             error = task.exception()
             # A browser that closes the connection mid-send is the normal end of a call, not an error.
@@ -158,7 +164,13 @@ class VoiceSessionService:
                 )
 
     async def _download(
-        self, websocket: WebSocket, runner: Any, queue: LiveRequestQueue, user_id: str, session_id: str
+        self,
+        websocket: WebSocket,
+        runner: Any,
+        queue: LiveRequestQueue,
+        user_id: str,
+        session_id: str,
+        turn_timer: VoiceTurnTimer | None = None,
     ) -> None:
         """Model -> browser: audio as binary frames, transcripts and turn signals as JSON events."""
         async for event in runner.run_live(
@@ -167,6 +179,9 @@ class VoiceSessionService:
             live_request_queue=queue,
             run_config=self.integration.build_run_config(),
         ):
+            if turn_timer is not None:
+                turn_timer.observe(event)  # times how fast the agent starts to answer; never raises
+
             if event.error_code or event.error_message:
                 logger.error(
                     "request_id: '%s' The model reported an error (code: %s)", self.request_id, event.error_code
