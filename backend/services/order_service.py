@@ -40,6 +40,7 @@ from integrations.tally import TallyIntegration
 from repository.distributor_repository import DistributorRepository
 from repository.order_line_repository import OrderLineRepository
 from repository.order_repository import OrderRepository
+from repository.outbox_repository import OutboxRepository
 from schemas.order import (
     PostOrderResult,
     ReadBackLine,
@@ -51,6 +52,8 @@ from schemas.order import (
 from schemas.tally import TallyOrder, TallyOrderDraft, TallyOrderLine
 from services.catalog_service import CatalogService
 from services.credit_service import CreditService
+from services.outbox_worker import outbox_worker
+from utils.confirmation import build_confirmation_payload
 from utils.errors import (
     ApprovalPending,
     EmptyOrder,
@@ -418,7 +421,7 @@ class OrderService:
                 return self._posted(order, rows, already_posted=True)
 
         number, master_id = await self._send_to_tally(order, rows, distributor_id)
-        await self._finish_posting(order["id"], number, master_id)
+        await self._finish_posting(order, rows, total, number, master_id, distributor_id)
         logger.info(
             "request_id: '%s' Order posted (order_id: %s, number: %s, lines: %d)",
             self.request_id,
@@ -596,11 +599,32 @@ class OrderService:
             logger.error("request_id: '%s' The order was not closed", self.request_id, exc_info=safe_exc_info(e))
             raise OrderNotSaved("The order could not be closed") from None
 
-    async def _finish_posting(self, order_id: UUID, number: str, master_id: str | None) -> None:
-        """Tally has the order: write it down. If this fails the order stays 'posting' and post() finishes it later."""
+    async def _finish_posting(
+        self,
+        order: dict[str, Any],
+        rows: list[Any],
+        total: float,
+        number: str,
+        master_id: str | None,
+        distributor_id: UUID,
+    ) -> None:
+        """
+        Tally has the order: write it down, and in the same transaction the WhatsApp confirmation job (the outbox), so
+        a posted order always has its job and the job never exists for an order that was not saved. If this fails the
+        order stays 'posting' and post() finishes it later.
+        """
+        order_id = order["id"]
+        payload = build_confirmation_payload(order["shop_name"], number, rows, total)
         try:
             async with self.database.acquire() as conn, conn.transaction():
-                await OrderRepository(self.request_id, conn).mark_posted(order_id, master_id)
+                job: UUID | None = None
+                posted_now = await OrderRepository(self.request_id, conn).mark_posted(order_id, master_id)
+                if posted_now and payload is not None:
+                    job = await OutboxRepository(self.request_id, conn).create(
+                        distributor_id, order_id, "whatsapp", "confirm", payload
+                    )
+            if job is not None:
+                await outbox_worker.enqueue(job)  # after the commit: the worker finds the job and no longer waits
         except (asyncpg.PostgresError, OSError, TimeoutError, RuntimeError) as e:  # RuntimeError: the pool is not open
             logger.error(
                 "request_id: '%s' The order is in Tally (number: %s) but was not marked posted",
