@@ -105,6 +105,30 @@ class DashboardUnavailable(Exception):
     """The dashboard could not be read (the database did not answer). Nothing was changed: it is only a read."""
 
 
+class ReconciliationUnavailable(Exception):
+    """The comparison with Tally could not be saved or read (the database did not answer). Nothing in Tally changed."""
+
+
+class CostUnavailable(Exception):
+    """The cost could not be read (the database did not answer). Nothing was changed: it is only a read."""
+
+
+class AliasUnavailable(Exception):
+    """The nicknames could not be read or saved (the database did not answer). Nothing was changed."""
+
+
+class AliasTargetUnknown(Exception):
+    """The shop or product a nickname was meant for is not in Tally, so the nickname would find nothing."""
+
+
+class AliasAlreadyExists(Exception):
+    """The distribution already has this nickname for this kind: one nickname has one meaning."""
+
+
+class AliasNotFound(Exception):
+    """The distribution has no nickname with this id (another distribution's nickname gives this too)."""
+
+
 class OrderNotSaved(Exception):
     """The order could not be written to the database (it did not answer in time, or refused). Nothing was saved."""
 

@@ -39,4 +39,15 @@ describe("close codes", () => {
     expect(closeMessage(1011)).toContain("not available");
     expect(closeMessage(4999)).toBe("The connection was closed.");
   });
+
+  it("blames the internet when the phone has none, and tells the person the conversation is saved", () => {
+    expect(closeMessage(1006, false)).toContain("internet connection was lost");
+    expect(closeMessage(1006, false)).toContain("saved on this phone");
+  });
+
+  it("still says the real reason when the server closed the call on purpose, online or not", () => {
+    expect(closeMessage(4401, false)).toContain("Log in");
+    expect(closeMessage(4403, false)).toContain("cannot start a call");
+    expect(closeMessage(1011, false)).toContain("not available");
+  });
 });

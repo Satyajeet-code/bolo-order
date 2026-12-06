@@ -98,6 +98,75 @@ export interface Dashboard {
   trace: TraceRow[];
 }
 
+/** An order whose state in our database and in Tally do not agree. */
+export interface StateMismatch {
+  number: string;
+  ours: string;
+  tally: string;
+}
+
+/**
+ * One comparison of our orders with the Sales Orders Tally holds. Order numbers only, never a shop or a product.
+ * `duplicate_commits` is the number of extra vouchers Tally holds for numbers of ours: it must be 0.
+ */
+export interface ReconciliationReport {
+  ok: boolean;
+  duplicate_commits: number;
+  duplicate_numbers: string[];
+  missing_in_tally: string[];
+  not_in_our_db: string[];
+  state_mismatches: StateMismatch[];
+  stuck_posting: string[];
+  tally_orders: number;
+  our_orders: number;
+  checked_at: string | null;
+}
+
+export interface ReconciliationStatus {
+  last_run: ReconciliationReport | null;
+  runs_total: number;
+  runs_with_duplicates: number;
+}
+
+/** One row of the cost working: tokens of one kind x Google's price per million = dollars. */
+export interface CostLine {
+  label: string;
+  tokens: number;
+  usd_per_million: number;
+  usd: number;
+}
+
+/** The cost math of the last `window_days` days (see backend/schemas/cost.py). */
+export interface CostReport {
+  window_days: number;
+  calls: number;
+  calls_with_usage: number;
+  orders: number;
+  total_tokens: number;
+  lines: CostLine[];
+  gemini_usd: number;
+  gemini_inr: number;
+  usd_inr: number;
+  inr_per_order: number | null;
+  usd_per_order: number | null;
+  deck_inr_per_order_low: number;
+  deck_inr_per_order_high: number;
+  capture_time: { calls: number; p50_seconds: number | null; p90_seconds: number | null };
+  manual: { minutes_per_order: number; inr_per_hour: number; inr_per_order: number };
+  minutes_saved: number | null;
+  inr_saved: number | null;
+}
+
+export type AliasKind = "shop" | "product";
+
+/** A nickname the distributor gave to a shop or a product ("parle" for "Parle-G Carton"). `target` is Tally's name. */
+export interface Alias {
+  id: string;
+  kind: AliasKind;
+  alias: string;
+  target: string;
+}
+
 export type Decision = "approve" | "reject";
 
 /** What happened after the owner decided. `message` is a sentence that is fine to show. */
@@ -178,6 +247,41 @@ export class ApiClient {
   /** The owner's dashboard: the day's numbers, how fast the agent answers, the live trace (admin only). */
   getDashboard(): Promise<Dashboard> {
     return this.request<Dashboard>("GET", "/api/dashboard");
+  }
+
+  /** The latest check of our orders against Tally, and how the earlier ones went (admin only). */
+  getReconciliation(): Promise<ReconciliationStatus> {
+    return this.request<ReconciliationStatus>("GET", "/api/reconciliation");
+  }
+
+  /** Compares our orders with Tally now (admin only). It reads every Sales Order from Tally, so it can take seconds. */
+  runReconciliation(): Promise<ReconciliationReport> {
+    return this.request<ReconciliationReport>("POST", "/api/reconciliation/run");
+  }
+
+  /** The cost math: Gemini tokens x price, cost per order, capture time, saving (admin only). */
+  getCost(): Promise<CostReport> {
+    return this.request<CostReport>("GET", "/api/cost");
+  }
+
+  /** The distribution's nicknames for shops and products (admin only). */
+  listAliases(): Promise<Alias[]> {
+    return this.request<Alias[]>("GET", "/api/aliases");
+  }
+
+  /** The shop or product names Tally holds right now, to pick a nickname's target from (admin only). */
+  async listAliasTargets(kind: AliasKind): Promise<string[]> {
+    const answer = await this.request<{ names: string[] }>("GET", `/api/aliases/targets?kind=${kind}`);
+    return answer.names;
+  }
+
+  /** Gives a shop or a product that Tally holds a nickname (admin only). */
+  addAlias(kind: AliasKind, alias: string, target: string): Promise<Alias> {
+    return this.request<Alias>("POST", "/api/aliases", { kind, alias, target });
+  }
+
+  removeAlias(id: string): Promise<void> {
+    return this.request<void>("DELETE", `/api/aliases/${encodeURIComponent(id)}`);
   }
 
   /** The orders that wait for the owner (admin only). */

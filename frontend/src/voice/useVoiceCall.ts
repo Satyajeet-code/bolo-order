@@ -2,6 +2,7 @@ import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 
 import { AudioCapture } from "../audio/AudioCapture";
 import { AudioPlayer } from "../audio/AudioPlayer";
+import { loadJournal, saveJournal } from "../offline/offlineData";
 import { buildVoiceUrl, closeMessage, isNormalClose, type VoiceServerEvent } from "./protocol";
 import { initialTranscript, transcriptReducer } from "./transcript";
 import { VoiceClient, VoiceConnectionError } from "./VoiceClient";
@@ -32,14 +33,47 @@ function describeStartError(error: unknown): string {
   return "The call could not be started.";
 }
 
-/** One voice call: the websocket, the microphone and the speaker, and what the screen needs to show. */
-export function useVoiceCall() {
+// The conversation is written to this phone a moment after it last changed, not on every fragment of speech.
+const SAVE_DELAY_MS = 400;
+
+/**
+ * One voice call: the websocket, the microphone and the speaker, and what the screen needs to show. The conversation
+ * is kept on this phone (IndexedDB) as it happens, so a refresh, a crash or a dropped connection does not lose it, and
+ * the last one is shown again when the page opens.
+ */
+export function useVoiceCall(userId: string) {
   const [status, setStatus] = useState<CallStatus>("idle");
   const [message, setMessage] = useState<string | null>(null);
   const [agentSpeaking, setAgentSpeaking] = useState(false);
   const [muted, setMuted] = useState(false);
+  const [fromLastCall, setFromLastCall] = useState(false);
   const [transcript, dispatch] = useReducer(transcriptReducer, initialTranscript);
   const resources = useRef<CallResources>({});
+
+  useEffect(() => {
+    let current = true;
+    loadJournal(userId)
+      .then((saved) => {
+        if (current && saved && saved.turns.length > 0) {
+          dispatch({ type: "restore", turns: saved.turns });
+          setFromLastCall(true);
+        }
+      })
+      .catch(() => undefined); // no saved conversation (or no IndexedDB): the call works the same
+    return () => {
+      current = false;
+    };
+  }, [userId]);
+
+  useEffect(() => {
+    if (transcript.turns.length === 0) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      saveJournal(userId, transcript.turns).catch(() => undefined); // keeping a copy must never break the call
+    }, SAVE_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [userId, transcript.turns]);
 
   /** Stops the microphone, the speaker and the connection. Safe to call twice. */
   const teardown = useCallback(async () => {
@@ -78,6 +112,7 @@ export function useVoiceCall() {
   const start = useCallback(async () => {
     setMessage(null);
     setStatus("connecting");
+    setFromLastCall(false);
     dispatch({ type: "reset" });
 
     const player = new AudioPlayer();
@@ -103,7 +138,7 @@ export function useVoiceCall() {
             setStatus("ended");
           } else {
             setStatus("error");
-            setMessage(closeMessage(code));
+            setMessage(closeMessage(code, navigator.onLine));
           }
         },
       });
@@ -143,6 +178,21 @@ export function useVoiceCall() {
     client.sendText(line, heard);
   }, []);
 
+  /**
+   * Hands a saved order note to the agent as a typed line. Returns true when it was sent (the caller then removes the
+   * note); false when there is no open call, so the note stays saved.
+   */
+  const sendNote = useCallback((text: string): boolean => {
+    const client = resources.current.client;
+    if (!client?.sendText(text)) {
+      return false;
+    }
+    resources.current.player?.clear();
+    dispatch({ type: "close_turn" });
+    dispatch({ type: "typed", text });
+    return true;
+  }, []);
+
   /** Ends the call from this side. */
   const stop = useCallback(async () => {
     resources.current.client?.end();
@@ -152,5 +202,17 @@ export function useVoiceCall() {
 
   useEffect(() => () => void teardown(), [teardown]); // leaving the page ends the call
 
-  return { status, message, agentSpeaking, muted, transcript, start, stop, toggleMute, sendCorrection };
+  return {
+    status,
+    message,
+    agentSpeaking,
+    muted,
+    transcript,
+    fromLastCall,
+    start,
+    stop,
+    toggleMute,
+    sendCorrection,
+    sendNote,
+  };
 }

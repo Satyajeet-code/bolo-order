@@ -69,6 +69,16 @@ describe("VoiceClient mute and typed lines", () => {
       JSON.stringify({ type: "text", text: "Parle-G 1 carton", replaces: "Marle ji 1 carton" }),
     ]);
   });
+
+  it("says whether a typed line was sent, so a saved note is removed only after it went", async () => {
+    const { socket, client } = await openClient();
+
+    expect(client.sendText("sharma store 2 carton parle")).toBe(true);
+
+    socket.readyState = 3; // the connection dropped
+    expect(client.sendText("verma traders 5 surf")).toBe(false);
+    expect(socket.sent).toHaveLength(1);
+  });
 });
 
 describe("VoiceClient", () => {

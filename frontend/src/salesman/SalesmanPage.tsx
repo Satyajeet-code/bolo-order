@@ -1,9 +1,11 @@
 import { useEffect, useRef } from "react";
 
 import type { User } from "../api/ApiClient";
+import { useOnline } from "../offline/useOnline";
 import { visibleText } from "../voice/transcript";
 import { type CallStatus, useVoiceCall } from "../voice/useVoiceCall";
 import { HeardLine } from "./HeardLine";
+import { OrderNotes } from "./OrderNotes";
 
 const STATUS_TEXT: Record<CallStatus, string> = {
   idle: "Ready",
@@ -20,7 +22,9 @@ interface Props {
 
 /** The salesman's screen: one button to start and end the call, and the conversation as it happens. */
 export function SalesmanPage({ user, onLogout }: Props) {
-  const { status, message, agentSpeaking, muted, transcript, start, stop, toggleMute, sendCorrection } = useVoiceCall();
+  const { status, message, agentSpeaking, muted, transcript, fromLastCall, start, stop, toggleMute, sendCorrection, sendNote } =
+    useVoiceCall(user.id);
+  const online = useOnline();
   const bottom = useRef<HTMLDivElement>(null);
   const inCall = status === "connecting" || status === "live";
   const live = status === "live";
@@ -46,11 +50,16 @@ export function SalesmanPage({ user, onLogout }: Props) {
           type="button"
           className={`call-button ${inCall ? "call-button-live" : ""}`}
           onClick={() => void (inCall ? stop() : start())}
-          disabled={status === "connecting"}
+          disabled={status === "connecting" || (!inCall && !online)}
           aria-label={inCall ? "End call" : "Start call"}
         >
           {inCall ? "End call" : "Start call"}
         </button>
+        {!online && (
+          <p className="notice" role="status">
+            No internet. You can still save an order note below; start a call when you are back online.
+          </p>
+        )}
         {live && (
           <button
             type="button"
@@ -68,7 +77,10 @@ export function SalesmanPage({ user, onLogout }: Props) {
         )}
       </section>
 
+      <OrderNotes userId={user.id} canSend={live} onSend={sendNote} />
+
       <section className="transcript" aria-live="polite" aria-label="Conversation">
+        {fromLastCall && <p className="hint">From your last call, kept on this phone.</p>}
         {transcript.turns.length === 0 && (
           <p className="empty">{inCall ? "Say something to begin." : "The conversation will appear here."}</p>
         )}

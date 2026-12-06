@@ -1,0 +1,12 @@
+{
+  "name": "Bolo Order",
+  "short_name": "Bolo Order",
+  "description": "Take distributor orders by voice, in Hinglish.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f3f4f6",
+  "theme_color": "#a16207",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}
