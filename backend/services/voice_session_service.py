@@ -10,7 +10,8 @@ in tools/stock_tools.py, check_credit in tools/credit_tools.py), and seven in to
 set_line and remove_line change the draft order of the call, get_readback reads it back, get_last_order reads the
 shop's last order from Tally, post_order sends the order to Tally, cancel_order cancels a posted one.
 request_approval (tools/approval_tools.py) waits for the owner. The call itself never holds a database connection: a
-tool borrows one for its own short write. Nothing from the conversation (transcript, audio) is saved.
+tool borrows one for its own short write. Nothing from the conversation (transcript, audio) is saved. Each tool
+call is timed and saved for the owner's dashboard (tools/tool_trace.py): its name, result status and duration only.
 Transcripts and audio are personal data: never logged.
 """
 
@@ -44,6 +45,7 @@ from tools.order_tools import (
 )
 from tools.session_state import DISTRIBUTOR_ID_KEY, SALESMAN_ID_KEY
 from tools.stock_tools import check_stock
+from tools.tool_trace import ToolTrace
 from utils.helpers import safe_exc_info
 from utils.logger import AppLogger
 
@@ -100,7 +102,10 @@ class VoiceSessionService:
         session_id = str(uuid.uuid4())  # names the call in the logs and in ADK
         logger.info("request_id: '%s' Voice call started (session_id: %s)", self.request_id, session_id)
         queue = LiveRequestQueue()
-        runner = self._runner_factory(self.integration.build_agent(salesman.distributor_name, tools=self.TOOLS))
+        tool_trace = ToolTrace(self.request_id)  # times each tool call of this call and saves it (they only watch)
+        runner = self._runner_factory(
+            self.integration.build_agent(salesman.distributor_name, tools=self.TOOLS, tool_trace=tool_trace)
+        )
         await self._create_session(runner, salesman, session_id)
 
         upload = asyncio.create_task(self._upload(websocket, queue))
@@ -110,6 +115,7 @@ class VoiceSessionService:
         queue.close()
         for task in pending:
             task.cancel()
+        await tool_trace.flush()  # the last tool calls are saved before the call is over
         for task in done:
             error = task.exception()
             # A browser that closes the connection mid-send is the normal end of a call, not an error.

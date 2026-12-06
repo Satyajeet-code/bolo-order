@@ -20,6 +20,7 @@ from google.genai import types
 
 import config
 from prompts import salesman_agent_instruction
+from tools.tool_trace import ToolTrace
 from utils.logger import AppLogger
 
 logger = AppLogger.get_logger(__file__)
@@ -65,22 +66,35 @@ class GeminiLiveIntegration:
             ),
         )
 
-    def build_agent(self, distributor_name: str, tools: Sequence[Callable] = ()) -> Agent:
+    def build_agent(
+        self, distributor_name: str, tools: Sequence[Callable] = (), tool_trace: ToolTrace | None = None
+    ) -> Agent:
         """
         The voice agent of one distributor.
 
         Args:
             distributor_name: Used in the system prompt
             tools: The tool functions the model may call (async functions: ADK reads their signature and docstring)
+            tool_trace: The hooks that time and save each tool call (they only watch, the tools answer as usual)
 
         Returns:
             An ADK Agent for Runner(...)
         """
+        hooks = (
+            {
+                "before_tool_callback": tool_trace.before,
+                "after_tool_callback": tool_trace.after,
+                "on_tool_error_callback": tool_trace.on_error,
+            }
+            if tool_trace is not None
+            else {}
+        )
         agent = Agent(
             name=self.AGENT_NAME,
             model=config.LIVE_MODEL,
             instruction=salesman_agent_instruction(distributor_name),
             tools=list(tools),
+            **hooks,
         )
         logger.debug("request_id: '%s' Agent built (tools: %d)", self.request_id, len(tools))
         return agent
