@@ -13,6 +13,7 @@ request_approval (tools/approval_tools.py) waits for the owner. The call itself 
 tool borrows one for its own short write. Nothing from the conversation (transcript, audio) is saved. Each tool
 call is timed and saved for the owner's dashboard (tools/tool_trace.py): its name, result status and duration only.
 So is how long the agent takes to start answering each turn (services/voice_turn_timer.py): milliseconds and flags.
+And what the call used (services/usage_meter.py): token counts and the call's length, for the cost math.
 Transcripts and audio are personal data: never logged.
 """
 
@@ -33,6 +34,7 @@ from integrations.gemini_live import GeminiLiveIntegration
 from prompts import typed_correction
 from schemas.auth import UserResponse
 from schemas.voice import VoiceClientMessage, VoiceServerEvent
+from services.usage_meter import UsageMeter
 from services.voice_turn_timer import VoiceTurnTimer
 from tools.approval_tools import request_approval_tool
 from tools.catalog_tools import find_product, find_shop
@@ -112,9 +114,10 @@ class VoiceSessionService:
         await self._create_session(runner, salesman, session_id)
 
         turn_timer = VoiceTurnTimer(self.request_id, salesman.distributor_id, salesman.id, uuid.UUID(session_id))
+        usage_meter = UsageMeter(self.request_id, salesman.distributor_id, salesman.id, uuid.UUID(session_id))
         upload = asyncio.create_task(self._upload(websocket, queue))
         download = asyncio.create_task(
-            self._download(websocket, runner, queue, str(salesman.id), session_id, turn_timer)
+            self._download(websocket, runner, queue, str(salesman.id), session_id, turn_timer, usage_meter)
         )
         done, pending = await asyncio.wait({upload, download}, return_when=asyncio.FIRST_COMPLETED)
 
@@ -123,6 +126,7 @@ class VoiceSessionService:
             task.cancel()
         await tool_trace.flush()  # the last tool calls are saved before the call is over
         await turn_timer.flush()  # and the turn under way, if the agent had started to answer it
+        await usage_meter.flush()  # and what the call used, for the cost math
         for task in done:
             error = task.exception()
             # A browser that closes the connection mid-send is the normal end of a call, not an error.
@@ -201,6 +205,7 @@ class VoiceSessionService:
         user_id: str,
         session_id: str,
         turn_timer: VoiceTurnTimer | None = None,
+        usage_meter: UsageMeter | None = None,
     ) -> None:
         """Model -> browser: audio as binary frames, transcripts and turn signals as JSON events."""
         async for event in runner.run_live(
@@ -211,6 +216,8 @@ class VoiceSessionService:
         ):
             if turn_timer is not None:
                 turn_timer.observe(event)  # times how fast the agent starts to answer; never raises
+            if usage_meter is not None:
+                usage_meter.observe(event)  # counts the tokens of the call for the cost math; never raises
 
             if event.error_code or event.error_message:
                 logger.error(

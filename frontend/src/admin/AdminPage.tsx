@@ -2,7 +2,10 @@ import { type FormEvent, useCallback, useEffect, useState } from "react";
 
 import { api, ApiError, type CreatedSalesman, type Salesman, type User } from "../api/ApiClient";
 import { ApprovalsSection } from "./ApprovalsSection";
+import { CostSection } from "./CostSection";
 import { DashboardSection } from "./DashboardSection";
+import { NicknamesSection } from "./NicknamesSection";
+import { ReconciliationSection } from "./ReconciliationSection";
 
 interface Props {
   user: User;
@@ -72,6 +75,12 @@ export function AdminPage({ user, onLogout }: Props) {
       <ApprovalsSection />
 
       <DashboardSection />
+
+      <CostSection />
+
+      <ReconciliationSection />
+
+      <NicknamesSection />
 
       <form className="card" onSubmit={(event) => void add(event)}>
         <h2>Add a salesman</h2>

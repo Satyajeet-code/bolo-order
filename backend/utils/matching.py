@@ -18,8 +18,17 @@ the size (a plain ratio scored "surf excel 1 kg" the same for the 1 Kg and the 5
 
 So "surf excel" fits both sizes equally and the agent asks which one; "surf excel 1 kilo" fits only the 1 Kg pack.
 
-Not handled yet: number words ("das", "paanch sau"), Hindi-script names and brand aliases. Quantities are not part of a
-name: a tool is given the name only, and the quantity separately.
+Spoken sizes: a number word before a unit is a number ("ek kilo" is "1 kg", "paanch sau gram" is "500 g", "aadha kilo"
+is "500 g"). A number word anywhere else is left alone: "do" or "ek" may be part of a name or of the talk around it.
+
+Aliases: a distributor can give a shop or a product a nickname ("parle" for "Parle-G Carton"). The caller finds the
+nicknames that resemble what was said (pg_trgm, in the database) and passes them in; here every nickname is scored
+like a name of its own and a name takes the better of its own score and its nicknames' scores (RapidFuzz re-ranks
+them all).
+A nickname never replaces the Tally name that is returned: the candidate is always Tally's exact name.
+
+Not handled yet: Hindi-script names (Devanagari is not turned into Roman letters). Quantities are not part of a name: a
+tool is given the name only, and the quantity separately.
 """
 
 import re
@@ -70,6 +79,58 @@ _UNIT_WORDS = {
 }
 _UNITS = frozenset(_UNIT_WORDS.values())
 
+# Number words as people say them in Hinglish. They become digits only in front of a unit (see _spoken_numbers).
+_NUMBER_WORDS = {
+    "ek": 1,
+    "do": 2,
+    "teen": 3,
+    "char": 4,
+    "chaar": 4,
+    "paanch": 5,
+    "panch": 5,
+    "chhe": 6,
+    "chhah": 6,
+    "chah": 6,
+    "che": 6,
+    "saat": 7,
+    "aath": 8,
+    "nau": 9,
+    "das": 10,
+    "pachas": 50,
+}
+_HALF_WORDS = frozenset({"aadha", "adha", "aadhe", "adhe"})  # "aadha kilo" is half a kilo
+
+
+def _spoken_numbers(words: list[str]) -> list[str]:
+    """
+    "ek kg" -> "1 kg"; "paanch sau g" -> "500 g"; "sau g" -> "100 g"; "aadha kg" -> "500 g". A number word that is not
+    in front of a unit (or "sau" and then a unit) stays a word.
+    """
+    result: list[str] = []
+    index = 0
+    while index < len(words):
+        word = words[index]
+        next_word = words[index + 1] if index + 1 < len(words) else ""
+        if word in _HALF_WORDS and next_word == "kg":
+            result += ["500", "g"]
+            index += 2
+            continue
+        if word == "sau" and next_word in _UNITS:
+            result.append("100")
+            index += 1
+            continue
+        if word in _NUMBER_WORDS:
+            number, after = _NUMBER_WORDS[word], index + 1
+            if next_word == "sau":
+                number, after = number * 100, index + 2
+            if after < len(words) and words[after] in _UNITS:
+                result.append(str(number))
+                index = after
+                continue
+        result.append(word)
+        index += 1
+    return result
+
 
 def normalise(text: str) -> str:
     """
@@ -82,7 +143,7 @@ def normalise(text: str) -> str:
     text = "".join(str(unicodedata.digit(ch)) if unicodedata.category(ch) == "Nd" else ch for ch in text)
     text = _SEPARATORS.sub(" ", text)
     text = _LETTER_THEN_DIGIT.sub(r"\1 ", _DIGIT_THEN_LETTER.sub(r"\1 ", text))
-    return " ".join(_UNIT_WORDS.get(word, word) for word in text.split())
+    return " ".join(_spoken_numbers([_UNIT_WORDS.get(word, word) for word in text.split()]))
 
 
 def _is_exact_only(word: str) -> bool:
@@ -126,27 +187,42 @@ def score(spoken: str, name: str) -> float:
     return coverage * (1 - _UNKNOWN_WORD_PENALTY * unsaid)
 
 
-def match_name(spoken: str, names: list[tuple[str, str | None]]) -> MatchResult:
+def match_name(
+    spoken: str, names: list[tuple[str, str | None]], aliases: list[tuple[str, str]] | None = None
+) -> MatchResult:
     """
     Match what the salesman said against the Tally names.
 
     Args:
         spoken: The name as heard (a transcript fragment, not trusted)
         names: (exact Tally name, unit or None) for every shop or product
+        aliases: (nickname, exact Tally name) pairs found for what was said. A pair whose Tally name is not in `names`
+            (it was removed from Tally) is ignored.
 
     Returns:
         A MatchResult with the decision and up to MAX_CANDIDATES candidates, best first (none for "retry").
     """
     normalised_names = [normalise(name) for name, _ in names]
+    position_of = {name.casefold(): position for position, (name, _) in enumerate(names)}
+    nicknames: list[list[str]] = [[] for _ in names]  # the normalised nicknames of each name
+    for nickname, target in aliases or []:
+        position = position_of.get(target.casefold())
+        if position is not None and normalise(nickname):
+            nicknames[position].append(normalise(nickname))
     # Talk around the name is left out, once for every name, so no name gets a free pass. A filler word that some name
-    # has ("Ji Traders") stays in what was said, for all of them.
-    vocabulary = {word for name in normalised_names for word in name.split()}
+    # (or nickname) has ("Ji Traders") stays in what was said, for all of them.
+    vocabulary = {
+        word for text in normalised_names + [n for group in nicknames for n in group] for word in text.split()
+    }
     query = " ".join(word for word in normalise(spoken).split() if word not in _FILLER_WORDS or word in vocabulary)
     if not query or not names:
         return MatchResult(decision="retry")
 
     scored = sorted(
-        ((score(query, name), position) for position, name in enumerate(normalised_names)),
+        (
+            (max(score(query, text) for text in [name, *nicknames[position]]), position)
+            for position, name in enumerate(normalised_names)
+        ),
         key=lambda pair: (-pair[0], pair[1]),  # a tie keeps Tally's own order, so the answer is stable
     )
     candidates = [

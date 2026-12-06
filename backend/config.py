@@ -22,6 +22,10 @@ def _int(name: str, default: int) -> int:
     return int(os.environ.get(name, str(default)))
 
 
+def _float(name: str, default: float) -> float:
+    return float(os.environ.get(name, str(default)))
+
+
 def _bool(name: str, default: bool) -> bool:
     return os.environ.get(name, str(default)).strip().lower() in ("1", "true", "yes", "on")
 
@@ -128,7 +132,7 @@ def _addresses(name: str) -> list[str]:
 
 
 ALLOWED_ORIGINS = _addresses("ALLOWED_ORIGINS")
-FRONTEND_DIST = Path(os.environ.get("FRONTEND_DIST", str(BACKEND_DIR.parent / "frontend" / "dist")))
+FRONTEND_DIST = Path(os.environ.get("FRONTEND_DIST", "").strip() or BACKEND_DIR.parent / "frontend" / "dist")
 
 # --- Cloud Tasks (A) ---
 # A job of the outbox is pushed to POST {PUBLIC_BASE_URL}/internal/outbox/dispatch by a Cloud Tasks queue, which
@@ -147,3 +151,21 @@ OUTBOX_SWEEP_SECONDS = _int("OUTBOX_SWEEP_SECONDS", 30)
 def cloud_tasks_enabled() -> bool:
     """True when jobs are pushed through Cloud Tasks. Read at the call, so a test can change the settings."""
     return bool(GOOGLE_CLOUD_PROJECT and CLOUD_TASKS_QUEUE and CLOUD_TASKS_SERVICE_ACCOUNT and PUBLIC_BASE_URL)
+
+
+# --- Cost math (A) ---
+# Google's price of Gemini 3.8 Live in US dollars per 1,000,000 tokens (paid tier, standard;
+# aistudio.google.com/docs/pricing, read 2026-12-06): text in 0.75, audio in 3.00, text out 4.50 (thinking tokens are
+# billed as text out), audio out 12.00.
+# USD_INR is the exchange rate of the deck (93.5, Nov 2026). The manual-entry figures are the deck's vendor model: a
+# clerk needs 5 minutes per order at Rs 150 an hour (Rs 12.5 an order). The deck's estimate of the AI cost is
+# Rs 5.8 to 9.6 an order; it is shown next to the measured figure so the two can be compared.
+GEMINI_USD_PER_M_TEXT_IN = _float("GEMINI_USD_PER_M_TEXT_IN", 0.75)
+GEMINI_USD_PER_M_AUDIO_IN = _float("GEMINI_USD_PER_M_AUDIO_IN", 3.00)
+GEMINI_USD_PER_M_TEXT_OUT = _float("GEMINI_USD_PER_M_TEXT_OUT", 4.50)
+GEMINI_USD_PER_M_AUDIO_OUT = _float("GEMINI_USD_PER_M_AUDIO_OUT", 12.00)
+USD_INR = _float("USD_INR", 93.5)
+MANUAL_MINUTES_PER_ORDER = _float("MANUAL_MINUTES_PER_ORDER", 5.0)
+STAFF_INR_PER_HOUR = _float("STAFF_INR_PER_HOUR", 150.0)
+DECK_COST_PER_ORDER_INR_LOW = _float("DECK_COST_PER_ORDER_INR_LOW", 5.8)
+DECK_COST_PER_ORDER_INR_HIGH = _float("DECK_COST_PER_ORDER_INR_HIGH", 9.6)

@@ -82,9 +82,12 @@ export class VoiceClient {
     this.sendJson({ type: "mute", muted });
   }
 
-  /** Sends a line the salesman corrected by typing; `replaces` is what the agent had heard. */
-  sendText(text: string, replaces?: string): void {
-    this.sendJson({ type: "text", text, replaces });
+  /**
+   * Sends a typed line (a correction: `replaces` is what the agent had heard; or a saved order note).
+   * Returns false when the connection is not open, so the line was not sent.
+   */
+  sendText(text: string, replaces?: string): boolean {
+    return this.sendJson({ type: "text", text, replaces });
   }
 
   /** Tells the server the call is over. */
@@ -97,10 +100,12 @@ export class VoiceClient {
     this.socket?.close();
   }
 
-  private sendJson(message: object): void {
+  private sendJson(message: object): boolean {
     if (this.socket?.readyState === SOCKET_OPEN) {
       this.socket.send(JSON.stringify(message));
+      return true;
     }
+    return false;
   }
 
   private receive(data: unknown): void {

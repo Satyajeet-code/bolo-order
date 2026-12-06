@@ -21,6 +21,8 @@ export type TranscriptAction =
   | { type: "text"; speaker: Speaker; text: string; final: boolean }
   | { type: "typed"; text: string }
   | { type: "close_turn" }
+  /** The conversation of the last call, read back from this phone. Ignored when a conversation is already on screen. */
+  | { type: "restore"; turns: Turn[] }
   | { type: "reset" };
 
 export const initialTranscript: TranscriptState = { turns: [], open: false };
@@ -54,6 +56,8 @@ export function transcriptReducer(state: TranscriptState, action: TranscriptActi
       };
     case "close_turn":
       return state.open ? { ...state, open: false } : state;
+    case "restore":
+      return state.turns.length > 0 ? state : { turns: action.turns, open: false };
     case "reset":
       return initialTranscript;
   }

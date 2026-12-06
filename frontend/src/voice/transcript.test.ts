@@ -7,6 +7,24 @@ function apply(state: TranscriptState, ...actions: Parameters<typeof transcriptR
 }
 
 describe("transcriptReducer", () => {
+  it("restores the conversation kept on the phone, closed, so a new call never appends to it", () => {
+    const saved = [{ id: 1, salesman: "sharma store", agent: "Sharma General Store, sahi?" }];
+
+    const restored = apply(initialTranscript, { type: "restore", turns: saved });
+
+    expect(restored).toEqual({ turns: saved, open: false });
+    const next = apply(restored, { type: "text", speaker: "salesman", text: "haan", final: false });
+    expect(next.turns).toHaveLength(2);
+  });
+
+  it("does not replace a conversation that is already on screen with an older saved one", () => {
+    const live = apply(initialTranscript, { type: "text", speaker: "salesman", text: "hello", final: false });
+
+    const after = apply(live, { type: "restore", turns: [{ id: 1, salesman: "old", agent: "" }] });
+
+    expect(after).toBe(live);
+  });
+
   it("appends fragments, and the final text replaces what was appended", () => {
     const fragments = apply(
       initialTranscript,

@@ -40,8 +40,14 @@ export function isNormalClose(code: number): boolean {
   return NORMAL_CLOSE_CODES.includes(code);
 }
 
-/** A sentence for the person using the app, for each close code the server uses (see routes/voice_routes.py). */
-export function closeMessage(code: number): string {
+/**
+ * A sentence for the person using the app, for each close code the server uses (see routes/voice_routes.py). When the
+ * phone has no internet the cause is that, whatever code the browser reports for a dropped connection.
+ */
+export function closeMessage(code: number, online = true): string {
+  if (!online && code !== 4401 && code !== 4403 && code !== 1011) {
+    return "The internet connection was lost. What was said is saved on this phone. Start the call again when you are back online.";
+  }
   switch (code) {
     case 4401:
       return "You are not logged in any more. Log in again.";

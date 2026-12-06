@@ -17,6 +17,7 @@ from google.adk.tools.tool_context import ToolContext
 
 from schemas.catalog import MatchResult
 from services.catalog_service import CatalogService
+from tools.session_state import caller_from
 from utils.errors import TallyResponseError, TallyUnavailableError
 from utils.logger import AppLogger
 
@@ -66,9 +67,12 @@ async def _find(kind: str, spoken_name: str, tool_context: ToolContext | None) -
     if not spoken_name or len(spoken_name) > MAX_SPOKEN_NAME_LENGTH:
         return {"status": "error", "error_message": "invalid_name", "retryable": False}
 
+    caller = caller_from(tool_context)  # the distribution's nicknames; without a caller only Tally's names match
     service = CatalogService(request_id=request_id)
     try:
-        result: MatchResult = await (service.find_shop if kind == "shop" else service.find_product)(spoken_name)
+        result: MatchResult = await (service.find_shop if kind == "shop" else service.find_product)(
+            spoken_name, caller.distributor_id if caller else None
+        )
     except TallyUnavailableError:  # the service has already logged it
         return {"status": "error", "error_message": "tally_unreachable", "retryable": True}
     except TallyResponseError:

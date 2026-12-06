@@ -1,0 +1,25 @@
+# What `gcloud run deploy --source .` uploads to Cloud Build. Anything listed here never leaves this computer.
+# (.dockerignore only filters what goes into the image; this file filters the upload itself.)
+#!include:.gitignore
+
+# tests and test data, the second developer's tests included, and the web app's tests (they sit next to their code)
+backend/tests
+frontend/src/**/*.test.ts
+
+# secrets and logs, even if .gitignore were changed
+**/.env
+**/.env.*
+!**/.env.example
+backend/logs
+
+# not part of the server
+.git
+docs
+connector
+compose.yaml
+**/__pycache__
+**/.pytest_cache
+**/.ruff_cache
+backend/.venv
+frontend/node_modules
+frontend/dist

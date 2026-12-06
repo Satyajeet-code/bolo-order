@@ -1,6 +1,9 @@
 :root {
-  --teal: #0f766e;
-  --teal-dark: #115e59;
+  --accent: #a16207; /* dark yellow */
+  --accent-dark: #854d0e;
+  --tint: #fef3c7; /* light yellow: chips, your own lines */
+  --tint-soft: #fffbeb; /* the palest yellow: notices */
+  --tint-line: #fcd34d; /* border of a notice */
   --red: #b91c1c;
   --ink: #1f2937;
   --muted: #6b7280;
@@ -49,8 +52,8 @@ body {
 }
 
 .chip-live {
-  background: #ccfbf1;
-  color: var(--teal-dark);
+  background: var(--tint);
+  color: var(--accent-dark);
 }
 
 .chip-error {
@@ -113,7 +116,7 @@ body {
 
 .password-toggle:hover,
 .password-toggle:focus-visible {
-  color: var(--teal-dark);
+  color: var(--accent-dark);
 }
 
 .call-button {
@@ -122,14 +125,14 @@ body {
   font-size: 1.15rem;
   font-weight: 600;
   color: #fff;
-  background: var(--teal);
+  background: var(--accent);
   border: 0;
   border-radius: 12px;
   cursor: pointer;
 }
 
 .call-button:hover:not(:disabled) {
-  background: var(--teal-dark);
+  background: var(--accent-dark);
 }
 
 .call-button:disabled {
@@ -145,9 +148,9 @@ body {
   padding: 12px;
   font-size: 1rem;
   font-weight: 600;
-  color: var(--teal-dark);
+  color: var(--accent-dark);
   background: #fff;
-  border: 1px solid var(--teal);
+  border: 1px solid var(--accent);
   border-radius: 10px;
   cursor: pointer;
 }
@@ -220,7 +223,7 @@ body {
 
 .line-you {
   align-self: flex-end;
-  background: #ccfbf1;
+  background: var(--tint);
 }
 
 .line-bolo {
@@ -231,7 +234,7 @@ body {
 .link-button {
   padding: 4px 8px;
   font-size: 0.8rem;
-  color: var(--teal-dark);
+  color: var(--accent-dark);
   background: none;
   border: 0;
   text-decoration: underline;
@@ -245,6 +248,25 @@ body {
   color: var(--muted);
 }
 
+/* What the duplicate check found: one line per problem, in red. */
+.problems {
+  margin: 4px 0 0;
+  padding: 10px 12px 10px 28px;
+  border-radius: 8px;
+  background: #fee2e2;
+  color: var(--red);
+  font-size: 0.9rem;
+}
+
+.field select {
+  padding: 10px 12px;
+  font-size: 1rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--ink);
+  background: #fff;
+}
+
 .page-narrow {
   justify-content: center;
 }
@@ -252,7 +274,7 @@ body {
 .brand {
   margin: 0;
   text-align: center;
-  color: var(--teal-dark);
+  color: var(--accent-dark);
 }
 
 .card h2 {
@@ -266,14 +288,14 @@ body {
   font-size: 1rem;
   font-weight: 600;
   color: #fff;
-  background: var(--teal);
+  background: var(--accent);
   border: 0;
   border-radius: 10px;
   cursor: pointer;
 }
 
 .primary-button:hover:not(:disabled) {
-  background: var(--teal-dark);
+  background: var(--accent-dark);
 }
 
 .primary-button:disabled,
@@ -283,8 +305,8 @@ body {
 }
 
 .card-notice {
-  background: #ecfdf5;
-  border: 1px solid #99f6e4;
+  background: var(--tint-soft);
+  border: 1px solid var(--tint-line);
 }
 
 .secret {
@@ -320,8 +342,8 @@ body {
 .notice {
   margin: 0;
   padding: 10px;
-  background: #ecfdf5;
-  border: 1px solid #99f6e4;
+  background: var(--tint-soft);
+  border: 1px solid var(--tint-line);
   border-radius: 8px;
 }
 
@@ -412,7 +434,7 @@ body {
 .tile-value {
   font-size: 1.5rem;
   font-weight: 700;
-  color: var(--teal-dark);
+  color: var(--accent-dark);
 }
 
 .tile-label {
