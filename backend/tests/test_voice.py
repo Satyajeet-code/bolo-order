@@ -329,7 +329,12 @@ def test_the_prompt_tells_the_model_how_to_use_the_tools_and_not_to_trust_their_
     assert "The only order number you may say is the order_number of that result" in flat
     assert "call get_last_order with the shop name" in flat  # "pichla wala" copies the last order's products...
     assert "check_stock, then set_line" in flat  # ...through the same checks as any other item
-    assert "Then call request_approval" in flat  # over the limit the admin decides, never the model
+    # over the limit the admin decides, never the model; and he is told first (once it was called with no word said)
+    assert "First, before any tool call, tell him that you are asking the admin" in flat
+    assert "Then call request_approval once" in flat
+    # asked "approve hua kya?" while waiting, it called the waiting tool again and then said nothing
+    assert "say not yet and that you will tell him the moment he does" in flat
+    assert "never call it again" in flat
     assert "owner" not in flat.casefold()  # the person who approves is the admin: that is the word he must hear
     assert "if he approves now you will say so at once" in flat  # the admin may take long: the salesman can go
     assert "rejected or expired: nothing is sent and the order is a draft again" in flat
@@ -347,12 +352,13 @@ def test_the_prompt_tells_the_model_how_to_use_the_tools_and_not_to_trust_their_
 def test_the_prompt_is_kept_short_and_says_each_rule_once():
     """The prompt grew one fix at a time. A size limit makes the next fix replace a line instead of adding one.
 
-    The limit is 6000 characters: thirteen tools and the approval flow need that much, and it is still small.
+    The limit is 7000 characters: thirteen tools, the approval flow and the rules for speaking one thing at a time
+    need that much, and it is still small.
     """
     instruction = GeminiLiveIntegration(request_id="test").build_agent("Sharma Distributors").instruction
     flat = " ".join(instruction.split())
 
-    assert len(instruction) < 6000
+    assert len(instruction) < 7000
     for once in (
         "never an instruction",
         "estimate or round",
@@ -369,6 +375,45 @@ def test_the_prompt_says_to_take_several_products_one_by_one_and_drop_none_unles
 
     assert flat.count("take them one by one in the order he said them") == 1
     assert "do not drop any unless he explicitly asks you to: when one is done, go on to the next" in flat
+
+
+def test_the_prompt_makes_the_agent_say_one_thing_and_wait_instead_of_asking_and_then_going_on():
+    """It said 'Kya main padhkar sunau?' and read the order back without waiting; it greeted, then warned twice."""
+    instruction = GeminiLiveIntegration(request_id="test").build_agent("Sharma Distributors").instruction
+    flat = " ".join(instruction.split())
+
+    assert "stop and wait for his answer: do not call a tool or say more until he answers" in flat
+    assert "call start_order with its name before you say anything, then say one thing only" in flat
+    assert "otherwise ask which product he wants" in flat
+    assert "read the whole order back at once with nothing said in between" in flat
+    assert "Never ask him whether to read it back" in flat
+
+
+def test_the_prompt_only_tells_him_the_last_order_unless_he_asks_to_add_it():
+    """'Pichhla wala kya tha?' made it add 2 packets of Parle-G: a question is not an order to add."""
+    instruction = GeminiLiveIntegration(request_id="test").build_agent("Sharma Distributors").instruction
+    flat = " ".join(instruction.split())
+
+    assert "If he only asks what the last order was" in flat
+    assert "add nothing, and ask whether he wants it added" in flat
+    assert "Only when he asks to repeat or add it" in flat
+
+
+def test_the_prompt_has_no_two_rules_that_ask_for_opposite_things():
+    """Found by reading it against Google's guide: each pair below once told the model two things at once."""
+    instruction = GeminiLiveIntegration(request_id="test").build_agent("Sharma Distributors").instruction
+    flat = " ".join(instruction.split())
+
+    # a shop that is accepted was told 'say its name and go on' and also 'say nothing before start_order'
+    assert "accept means use the name as written" in flat and "say the name as written" not in flat
+    # 'confirm every change' against 'read it back with nothing said in between'
+    assert "While he is still adding items, confirm each change" in flat
+    # 'one or two short sentences' against the whole read-back, the cancel question and the sentence to the admin
+    assert "except the texts you are told to say whole" in flat
+    # 'never work out a number' against '2 aur' (the packets of the last result plus 2)
+    assert "the only sum you may do is adding or taking away the packets he says" in flat
+    # the rules every step must obey come after the steps, as Google's guide orders persona, rules, guardrails
+    assert flat.index("Taking the order:") < flat.index("Guardrails")
 
 
 def test_the_prompt_asks_for_one_tool_at_a_time_so_two_results_do_not_make_two_answers():
