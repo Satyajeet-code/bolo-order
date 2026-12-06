@@ -79,6 +79,28 @@ describe("ApiClient", () => {
     expect(fetchImpl.mock.calls[0][1]).toMatchObject({ method: "GET", body: undefined });
   });
 
+  it("reads the dashboard with a plain GET and no body", async () => {
+    const answer = {
+      tiles: { posted_today: 3, needed_approval_today: 1, cancelled_today: 0, held_now: 0, value_today: 7020 },
+      answer_speed: { without_tools: { count: 0, p50_ms: null, p95_ms: null }, turns_total: 0, turns_late: 0 },
+      trace: [],
+    };
+    const { fetchImpl, client } = setup(reply(200, answer));
+
+    expect(await client.getDashboard()).toEqual(answer);
+    expect(fetchImpl.mock.calls[0][0]).toBe("/api/dashboard");
+    expect(fetchImpl.mock.calls[0][1]).toMatchObject({ method: "GET", body: undefined });
+  });
+
+  it("shows the server's sentence when the dashboard is not available", async () => {
+    const { client } = setup(reply(503, { detail: "The dashboard is not available right now." }));
+
+    await expect(client.getDashboard()).rejects.toMatchObject({
+      status: 503,
+      message: "The dashboard is not available right now.",
+    });
+  });
+
   it("sends the owner's decision as JSON to the order's own address", async () => {
     const answer = { decision: "approved", posting: "posted", order_number: "BO-1001", message: "Approved." };
     const { fetchImpl, client } = setup(reply(200, answer));

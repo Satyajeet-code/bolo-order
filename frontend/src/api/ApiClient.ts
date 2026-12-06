@@ -48,6 +48,54 @@ export interface PendingApproval {
   lines: ApprovalLine[];
 }
 
+/** The day's numbers (the distributor's day, India). `posted_today` counts an order cancelled later too. */
+export interface DashboardTiles {
+  posted_today: number;
+  needed_approval_today: number;
+  cancelled_today: number;
+  held_now: number;
+  value_today: number;
+}
+
+/** How long something took over the last 24 hours, in milliseconds. `p50_ms` is the median, `p95_ms` the slow end. */
+export interface Speed {
+  count: number;
+  p50_ms: number | null;
+  p95_ms: number | null;
+}
+
+/** How fast the agent started to answer (an estimate measured on the server). Late turns are left out of the speeds. */
+export interface AnswerSpeed {
+  without_tools: Speed;
+  with_tools: Speed;
+  turns_total: number;
+  turns_late: number;
+}
+
+/** How fast the tools answered, without request_approval (it waits for the owner). */
+export interface ToolSpeed {
+  speed: Speed;
+  tool_calls: number;
+  tool_errors: number;
+}
+
+/** One tool call of the live trace. `error_message` is one of our short codes, never what was said. */
+export interface TraceRow {
+  created_at: string;
+  tool: string;
+  status: "success" | "error";
+  error_message: string | null;
+  duration_ms: number;
+  order_number: string | null;
+}
+
+export interface Dashboard {
+  tiles: DashboardTiles;
+  answer_speed: AnswerSpeed;
+  tool_speed: ToolSpeed;
+  trace: TraceRow[];
+}
+
 export type Decision = "approve" | "reject";
 
 /** What happened after the owner decided. `message` is a sentence that is fine to show. */
@@ -123,6 +171,11 @@ export class ApiClient {
 
   addSalesman(email: string): Promise<CreatedSalesman> {
     return this.request<CreatedSalesman>("POST", "/api/salesmen", { email });
+  }
+
+  /** The owner's dashboard: the day's numbers, how fast the agent answers, the live trace (admin only). */
+  getDashboard(): Promise<Dashboard> {
+    return this.request<Dashboard>("GET", "/api/dashboard");
   }
 
   /** The orders that wait for the owner (admin only). */

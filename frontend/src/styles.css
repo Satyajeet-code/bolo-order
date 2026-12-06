@@ -326,3 +326,65 @@ body {
   opacity: 0.5;
   cursor: not-allowed;
 }
+
+/* The owner's dashboard */
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 10px;
+}
+
+.tile {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.tile-value {
+  font-size: 1.5rem;
+  font-weight: 700;
+  color: var(--teal-dark);
+}
+
+.tile-label {
+  font-size: 0.9rem;
+}
+
+.tile .hint {
+  margin: 0;
+}
+
+.card h3 {
+  margin: 18px 0 8px;
+  font-size: 1rem;
+}
+
+.trace {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+.trace th,
+.trace td {
+  padding: 6px 8px;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+}
+
+.trace th {
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.trace .number {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.trace-error td {
+  color: var(--red);
+}
