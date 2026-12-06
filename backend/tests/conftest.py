@@ -15,4 +15,5 @@ import config
 def pin_tally_settings(monkeypatch):
     monkeypatch.setattr(config, "TALLY_VIA_CONNECTOR", False)  # tests use a fake Tally unless they build the connector
     monkeypatch.setattr(config, "TALLY_COMPANY", "")
+    monkeypatch.setattr(config, "TALLY_VOUCHER_DATE", "")  # a developer's .env may fix it (TallyPrime EDU)
     monkeypatch.setattr(config, "CONNECTOR_DEVICE_KEY", "")

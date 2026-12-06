@@ -35,6 +35,7 @@ from uuid import UUID
 
 import asyncpg
 
+import config
 from database import Database, db
 from integrations.tally import TallyIntegration
 from repository.distributor_repository import DistributorRepository
@@ -78,6 +79,21 @@ from utils.logger import AppLogger
 from utils.readback import build_readback, readback_signature
 
 logger = AppLogger.get_logger(__file__)
+
+
+def voucher_date() -> date:
+    """
+    The date an order carries in Tally: today, or TALLY_VOUCHER_DATE when it is set (TallyPrime EDU refuses every day
+    except the 1st, 2nd and last of a month). The price in force and the "already an order today" check use it too, so
+    all three agree with the date that is posted.
+    """
+    fixed = config.TALLY_VOUCHER_DATE
+    if fixed:
+        try:
+            return date.fromisoformat(fixed)
+        except ValueError:
+            logger.error("TALLY_VOUCHER_DATE is not a date written as YYYY-MM-DD: today is used")
+    return date.today()
 
 
 class OrderService:
@@ -144,7 +160,7 @@ class OrderService:
             logger.info("request_id: '%s' Start order: the shop is not in Tally", self.request_id)
             raise UnknownShop("No customer with this name")
 
-        today = date.today()
+        today = voucher_date()
         in_tally_today = sum(
             1
             for order in orders
@@ -222,7 +238,7 @@ class OrderService:
         if item is None:
             logger.info("request_id: '%s' Set line: the product is not in Tally", self.request_id)
             raise UnknownProduct("No stock item with this name")
-        rate = item.selling_rate_on(date.today())
+        rate = item.selling_rate_on(voucher_date())
         if rate is None:
             logger.info("request_id: '%s' Set line: the product has no selling price today", self.request_id)
             raise NoPrice("No selling price in Tally")
@@ -540,7 +556,7 @@ class OrderService:
         for _ in range(self.MAX_NUMBER_TRIES):
             draft = TallyOrderDraft(
                 voucher_number=number,
-                order_date=date.today(),
+                order_date=voucher_date(),
                 party_name=order["shop_name"],
                 lines=[
                     TallyOrderLine(

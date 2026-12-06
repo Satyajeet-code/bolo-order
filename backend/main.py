@@ -46,6 +46,7 @@ def _log_startup_summary() -> None:
         config.TALLY_VIA_CONNECTOR,
         ConnectorService.is_configured(),
     )
+    logger.info("Tally voucher date: %s", "fixed by TALLY_VOUCHER_DATE" if config.TALLY_VOUCHER_DATE else "today")
     logger.info(
         "WhatsApp: gateway key set: %s, every confirmation goes to the override number: %s, outbox worker: %s",
         bool(config.WAAUTO_API_KEY),

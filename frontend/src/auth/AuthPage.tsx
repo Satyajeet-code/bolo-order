@@ -1,6 +1,7 @@
 import { type FormEvent, useState } from "react";
 
 import { ApiError } from "../api/ApiClient";
+import { PasswordField } from "./PasswordField";
 
 type Mode = "login" | "register";
 
@@ -67,17 +68,13 @@ export function AuthPage({ onLogin, onRegister }: Props) {
             required
           />
         </label>
-        <label className="field">
-          <span>Password</span>
-          <input
-            type="password"
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-            autoComplete={mode === "login" ? "current-password" : "new-password"}
-            required
-            minLength={mode === "register" ? 10 : 1}
-          />
-        </label>
+        <PasswordField
+          key={mode} // the password is hidden again when the form changes between log in and register
+          value={password}
+          onChange={setPassword}
+          autoComplete={mode === "login" ? "current-password" : "new-password"}
+          minLength={mode === "register" ? 10 : 1}
+        />
         {mode === "register" && <p className="hint">At least 10 characters. You become the admin of this distribution.</p>}
 
         {error && (

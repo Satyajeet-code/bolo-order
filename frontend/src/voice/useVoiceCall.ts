@@ -37,6 +37,7 @@ export function useVoiceCall() {
   const [status, setStatus] = useState<CallStatus>("idle");
   const [message, setMessage] = useState<string | null>(null);
   const [agentSpeaking, setAgentSpeaking] = useState(false);
+  const [muted, setMuted] = useState(false);
   const [transcript, dispatch] = useReducer(transcriptReducer, initialTranscript);
   const resources = useRef<CallResources>({});
 
@@ -46,6 +47,7 @@ export function useVoiceCall() {
     resources.current = {};
     window.clearTimeout(speakingTimer);
     setAgentSpeaking(false);
+    setMuted(false); // the next call starts with the microphone on
     client?.close();
     await Promise.all([capture?.stop(), player?.stop()]);
   }, []);
@@ -117,6 +119,30 @@ export function useVoiceCall() {
     }
   }, [handleEvent, teardown]);
 
+  /** Mutes or unmutes the microphone: while muted the model hears nothing. The agent's voice is not affected. */
+  const toggleMute = useCallback(() => {
+    const client = resources.current.client;
+    if (!client) {
+      return;
+    }
+    const next = !muted;
+    client.setMuted(next);
+    setMuted(next);
+  }, [muted]);
+
+  /** Sends a line the salesman corrected by typing. It becomes a turn of its own, and the agent stops talking. */
+  const sendCorrection = useCallback((text: string, heard: string) => {
+    const line = text.trim();
+    const client = resources.current.client;
+    if (!line || !client) {
+      return;
+    }
+    resources.current.player?.clear(); // what the agent was saying is about the misheard line
+    dispatch({ type: "close_turn" });
+    dispatch({ type: "typed", text: line });
+    client.sendText(line, heard);
+  }, []);
+
   /** Ends the call from this side. */
   const stop = useCallback(async () => {
     resources.current.client?.end();
@@ -126,5 +152,5 @@ export function useVoiceCall() {
 
   useEffect(() => () => void teardown(), [teardown]); // leaving the page ends the call
 
-  return { status, message, agentSpeaking, transcript, start, stop };
+  return { status, message, agentSpeaking, muted, transcript, start, stop, toggleMute, sendCorrection };
 }

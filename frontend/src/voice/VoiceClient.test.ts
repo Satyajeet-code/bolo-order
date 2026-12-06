@@ -33,6 +33,44 @@ function setup() {
   return { socket, handlers, client };
 }
 
+async function openClient() {
+  const setupResult = setup();
+  const connecting = setupResult.client.connect();
+  setupResult.socket.open();
+  await connecting;
+  return setupResult;
+}
+
+describe("VoiceClient mute and typed lines", () => {
+  it("sends no microphone audio while muted, and tells the server", async () => {
+    const { socket, client } = await openClient();
+    const chunk = new ArrayBuffer(4);
+
+    client.sendAudio(chunk);
+    client.setMuted(true);
+    client.sendAudio(chunk);
+    client.setMuted(false);
+    client.sendAudio(chunk);
+
+    expect(socket.sent).toEqual([
+      chunk,
+      JSON.stringify({ type: "mute", muted: true }),
+      JSON.stringify({ type: "mute", muted: false }),
+      chunk,
+    ]);
+  });
+
+  it("sends a corrected line with what the agent had heard", async () => {
+    const { socket, client } = await openClient();
+
+    client.sendText("Parle-G 1 carton", "Marle ji 1 carton");
+
+    expect(socket.sent).toEqual([
+      JSON.stringify({ type: "text", text: "Parle-G 1 carton", replaces: "Marle ji 1 carton" }),
+    ]);
+  });
+});
+
 describe("VoiceClient", () => {
   it("connects when the socket opens and asks for binary frames as ArrayBuffer", async () => {
     const { socket, client } = setup();

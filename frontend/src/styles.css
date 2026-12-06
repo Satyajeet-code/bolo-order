@@ -83,6 +83,39 @@ body {
   color: var(--ink);
 }
 
+/* The password box with its show/hide eye */
+.password-wrap {
+  position: relative;
+  display: flex;
+}
+
+.password-wrap input {
+  flex: 1;
+  min-width: 0;
+  padding-right: 44px;
+}
+
+.password-toggle {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  background: none;
+  border: 0;
+  border-radius: 0 8px 8px 0;
+  cursor: pointer;
+}
+
+.password-toggle:hover,
+.password-toggle:focus-visible {
+  color: var(--teal-dark);
+}
+
 .call-button {
   margin-top: 8px;
   padding: 18px;
@@ -106,6 +139,39 @@ body {
 
 .call-button-live {
   background: var(--red);
+}
+
+.mute-button {
+  padding: 12px;
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--teal-dark);
+  background: #fff;
+  border: 1px solid var(--teal);
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+.mute-button-on {
+  color: #fff;
+  background: var(--ink);
+  border-color: var(--ink);
+}
+
+/* Fixing a line the agent heard wrong */
+.edit-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.edit-form input {
+  width: 100%;
+  margin-top: 4px;
+  padding: 8px 10px;
+  font-size: 1rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
 }
 
 .error {

@@ -53,7 +53,7 @@ async def start_order(shop_name: str, tool_context: ToolContext | None = None) -
     """
     Starts the order of this call for a shop. It saves a draft; nothing is sent to anyone. Calling it again in the same
     call returns the same draft. With another shop it moves the draft to that shop, unless the draft already has items
-    (the error "order_has_items"). While the call's order is held for the owner's decision it starts nothing (the
+    (the error "order_has_items"). While the call's order is held for the admin's decision it starts nothing (the
     error "approval_pending"). The other order tools find the draft by themselves.
 
     "possible_duplicate" is true when the shop already has an order dated today in Tally, or another call started one
@@ -229,7 +229,7 @@ async def post_order(tool_context: ToolContext | None = None) -> dict[str, Any]:
         {"status": "success", "order_number": ..., "order_total": ..., "line_count": ..., "already_posted": true |
         false} or {"status": "error", "error_message": ..., "retryable": ...}. The errors: "no_order_started",
         "order_is_empty", "not_read_back" (the order was not read back as it is now: it was never read back, or it
-        changed after), "needs_approval" (it does not fit the credit limit), "approval_pending" (the owner has not
+        changed after), "needs_approval" (it does not fit the credit limit), "approval_pending" (the admin has not
         decided yet), "not_enough_stock", "tally_unreachable"
         (Tally did not answer: the order is kept and is not posted yet; calling again finishes it), "tally_rejected"
         (Tally refused it: the order is closed), "tally_error" and "order_not_saved".

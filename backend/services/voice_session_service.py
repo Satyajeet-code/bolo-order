@@ -30,8 +30,9 @@ from google.genai import types
 
 import config
 from integrations.gemini_live import GeminiLiveIntegration
+from prompts import typed_correction
 from schemas.auth import UserResponse
-from schemas.voice import VoiceServerEvent
+from schemas.voice import VoiceClientMessage, VoiceServerEvent
 from services.voice_turn_timer import VoiceTurnTimer
 from tools.approval_tools import request_approval_tool
 from tools.catalog_tools import find_product, find_shop
@@ -151,14 +152,43 @@ class VoiceSessionService:
             state={DISTRIBUTOR_ID_KEY: str(salesman.distributor_id), SALESMAN_ID_KEY: str(salesman.id)},
         )
 
-    @staticmethod
-    async def _upload(websocket: WebSocket, queue: LiveRequestQueue) -> None:
-        """Browser -> model. A binary frame is microphone audio; a text frame ({"type": "end"}) ends the call."""
+    async def _upload(self, websocket: WebSocket, queue: LiveRequestQueue) -> None:
+        """
+        Browser -> model. A binary frame is microphone audio, dropped while the salesman is muted (the browser stops
+        sending too; this covers chunks already on the way). A text frame is JSON (schemas/voice.py): end the call,
+        mute or unmute, or a line he corrected by typing.
+        """
+        muted = False
         while True:
             message = await websocket.receive()
-            if message["type"] == "websocket.disconnect" or message.get("text") is not None:
+            if message["type"] == "websocket.disconnect":
                 return
-            if message.get("bytes"):
+            if message.get("text") is not None:
+                try:
+                    command = VoiceClientMessage.model_validate_json(message["text"])
+                except ValueError:
+                    logger.warning(
+                        "request_id: '%s' A message from the browser was ignored: not valid", self.request_id
+                    )
+                    continue
+                if command.type == "end":
+                    return
+                if command.type == "mute":
+                    muted = command.muted is True
+                    if muted:
+                        queue.send_audio_stream_end()  # the model takes what it has heard so far and waits
+                    logger.info("request_id: '%s' Microphone muted: %s", self.request_id, muted)
+                elif command.text and command.text.strip():
+                    logger.info(
+                        "request_id: '%s' A typed correction was sent (chars: %d)", self.request_id, len(command.text)
+                    )
+                    queue.send_content(
+                        types.Content(
+                            role="user",
+                            parts=[types.Part(text=typed_correction(command.text.strip(), command.replaces))],
+                        )
+                    )
+            elif message.get("bytes") and not muted:
                 queue.send_realtime(
                     types.Blob(data=message["bytes"], mime_type=GeminiLiveIntegration.INPUT_AUDIO_MIME_TYPE)
                 )

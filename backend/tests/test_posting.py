@@ -11,6 +11,7 @@ import asyncio
 import os
 import re
 import uuid
+from datetime import date
 
 import httpx
 import pytest
@@ -18,7 +19,7 @@ import pytest
 import config
 from database import Database
 from schemas.order import PostOrderResult
-from services.order_service import OrderService
+from services.order_service import OrderService, voucher_date
 from tests.tally_fakes import RememberingTally, fixture
 from tools import order_tools
 from tools.session_state import DISTRIBUTOR_ID_KEY, SALESMAN_ID_KEY
@@ -111,6 +112,29 @@ async def test_a_read_back_order_that_fits_is_created_in_tally_with_a_number_and
     row = await order_row(database, session_id)
     assert (row["status"], row["number"], row["tally_master_id"]) == ("posted", "BO-1001", "5")
     assert row["posted_at"] is not None
+
+
+def test_orders_are_dated_today_unless_a_voucher_date_is_set(monkeypatch):
+    monkeypatch.setattr(config, "TALLY_VOUCHER_DATE", "")
+    assert voucher_date() == date.today()
+
+    monkeypatch.setattr(config, "TALLY_VOUCHER_DATE", "2026-12-02")
+    assert voucher_date() == date(2026, 12, 2)
+
+    monkeypatch.setattr(config, "TALLY_VOUCHER_DATE", "02/12/2026")  # not YYYY-MM-DD: today, with an error logged
+    assert voucher_date() == date.today()
+
+
+@needs_database
+async def test_with_a_voucher_date_set_the_order_is_sent_to_tally_with_that_date(database, salesman, monkeypatch):
+    monkeypatch.setattr(config, "TALLY_VOUCHER_DATE", "2026-12-02")  # TallyPrime EDU only takes the 1st, 2nd, last day
+    tally = RememberingTally()
+    session_id, orders = await order_with(database, salesman, tally, {PARLE: 3})
+
+    await orders.post(*salesman, session_id)
+
+    (sent,) = tally.imports()
+    assert "<DATE>20261202</DATE>" in sent and "2-Dec-2026" in sent
 
 
 @needs_database

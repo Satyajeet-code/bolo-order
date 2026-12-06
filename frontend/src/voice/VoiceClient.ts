@@ -36,6 +36,7 @@ export interface SocketLike {
 export class VoiceClient {
   private socket: SocketLike | null = null;
   private closedByUs = false;
+  private muted = false;
 
   constructor(
     private readonly url: string,
@@ -68,11 +69,22 @@ export class VoiceClient {
     });
   }
 
-  /** Sends a chunk of microphone audio (16 kHz 16-bit mono PCM). Dropped when the connection is not open. */
+  /** Sends a chunk of microphone audio (16 kHz 16-bit mono PCM). Dropped when muted or when the connection is not open. */
   sendAudio(chunk: ArrayBuffer): void {
-    if (this.socket?.readyState === SOCKET_OPEN) {
+    if (!this.muted && this.socket?.readyState === SOCKET_OPEN) {
       this.socket.send(chunk);
     }
+  }
+
+  /** While muted no microphone audio leaves this page, and the server is told so it drops what is on the way. */
+  setMuted(muted: boolean): void {
+    this.muted = muted;
+    this.sendJson({ type: "mute", muted });
+  }
+
+  /** Sends a line the salesman corrected by typing; `replaces` is what the agent had heard. */
+  sendText(text: string, replaces?: string): void {
+    this.sendJson({ type: "text", text, replaces });
   }
 
   /** Tells the server the call is over. */
