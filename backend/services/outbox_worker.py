@@ -32,7 +32,9 @@ class OutboxWorker:
 
     def __init__(self, database: Database | None = None, poll_seconds: float | None = None):
         self.database = database or db
-        self.poll_seconds = float(config.OUTBOX_POLL_SECONDS if poll_seconds is None else poll_seconds)
+        if poll_seconds is None:  # with Cloud Tasks the worker is only the safety net: it looks less often
+            poll_seconds = config.OUTBOX_SWEEP_SECONDS if config.cloud_tasks_enabled() else config.OUTBOX_POLL_SECONDS
+        self.poll_seconds = float(poll_seconds)
         self._wake = asyncio.Event()
         self._task: asyncio.Task[None] | None = None
         self._failing = False  # the last look failed: the error is logged once, not on every poll

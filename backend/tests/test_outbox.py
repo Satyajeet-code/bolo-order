@@ -123,14 +123,14 @@ def test_a_second_handler_for_the_same_job_kind_is_refused(monkeypatch):
         registry.get_handler("tally", "create")
 
 
-def test_the_app_registers_the_whatsapp_sender_and_connects_the_dead_letter_retry_to_the_worker():
+def test_the_app_registers_the_whatsapp_sender_and_connects_the_dead_letter_retry_to_the_enqueuer():
     import main
     from routes.dead_letter_routes import get_enqueue
-    from services.outbox_worker import outbox_worker
+    from services.outbox_enqueuer import outbox_enqueuer
     from services.whatsapp_service import handle_confirm
 
     assert registry.get_handler("whatsapp", "confirm") is handle_confirm
-    assert asyncio.run(main.app.dependency_overrides[get_enqueue]()) == outbox_worker.enqueue
+    assert asyncio.run(main.app.dependency_overrides[get_enqueue]()) == outbox_enqueuer.enqueue
     paths = main.app.openapi()["paths"]
     assert "/ops/dead-letters" in paths and "/ops/dead-letters/{outbox_id}/retry" in paths
 

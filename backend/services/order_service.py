@@ -53,7 +53,7 @@ from schemas.order import (
 from schemas.tally import TallyOrder, TallyOrderDraft, TallyOrderLine
 from services.catalog_service import CatalogService
 from services.credit_service import CreditService
-from services.outbox_worker import outbox_worker
+from services.outbox_enqueuer import outbox_enqueuer
 from utils.confirmation import build_confirmation_payload
 from utils.errors import (
     ApprovalPending,
@@ -640,7 +640,7 @@ class OrderService:
                         distributor_id, order_id, "whatsapp", "confirm", payload
                     )
             if job is not None:
-                await outbox_worker.enqueue(job)  # after the commit: the worker finds the job and no longer waits
+                await outbox_enqueuer.enqueue(job)  # after the commit: the queue (or the worker) starts it at once
         except (asyncpg.PostgresError, OSError, TimeoutError, RuntimeError) as e:  # RuntimeError: the pool is not open
             logger.error(
                 "request_id: '%s' The order is in Tally (number: %s) but was not marked posted",

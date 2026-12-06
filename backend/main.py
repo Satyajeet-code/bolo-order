@@ -18,13 +18,16 @@ from routes.dashboard_routes import router as dashboard_router
 from routes.dead_letter_routes import get_enqueue
 from routes.dead_letter_routes import router as dead_letter_router
 from routes.health_routes import router as health_router
+from routes.internal_routes import router as internal_router
 from routes.salesman_routes import router as salesman_router
 from routes.voice_routes import router as voice_router
 from services.connector_service import ConnectorService
 from services.outbox.registry import register_handler
+from services.outbox_enqueuer import outbox_enqueuer
 from services.outbox_worker import outbox_worker
 from services.whatsapp_service import handle_confirm
 from utils.logger import AppLogger
+from utils.single_page_app import SinglePageApp
 
 logger = AppLogger.get_logger(__file__)
 
@@ -53,6 +56,7 @@ def _log_startup_summary() -> None:
         bool(config.WHATSAPP_RECIPIENT_OVERRIDE),
         "on" if config.OUTBOX_WORKER_ENABLED else "off",
     )
+    logger.info("Cloud Tasks: jobs are pushed through the queue: %s", config.cloud_tasks_enabled())
 
 
 @asynccontextmanager
@@ -74,9 +78,8 @@ async def lifespan(app: FastAPI):
 
 
 # Websites allowed to call the API with the login cookie, and to open the voice websocket (routes/voice_routes.py reads
-# the same list from app.state). Add the production address here when there is one, and keep localhost out of the
-# production list.
-origins = [
+# the same list from app.state). In production ALLOWED_ORIGINS holds the app's own address and localhost is left out.
+origins = config.ALLOWED_ORIGINS or [
     "http://localhost:5173",
     "http://127.0.0.1:5173",
 ]
@@ -106,17 +109,24 @@ app.include_router(dashboard_router)
 app.include_router(voice_router)
 app.include_router(connector_router)
 app.include_router(dead_letter_router)
+app.include_router(internal_router)
 
 # The jobs that follow a saved order. A job runs the handler registered for its target and action (services/outbox).
 register_handler("whatsapp", "confirm", handle_confirm)  # Developer B's sender
 
 
 async def _outbox_enqueue():
-    """What the dead-letter retry calls to put a job back in the queue: it wakes the outbox worker."""
-    return outbox_worker.enqueue
+    """What the dead-letter retry calls to put a job back in the queue: a Cloud Tasks task, or the worker without it."""
+    return outbox_enqueuer.enqueue
 
 
 app.dependency_overrides[get_enqueue] = _outbox_enqueue
+
+# The built web app on the API's own address, so the login cookie, the websocket and the Origin check need no CORS.
+# It is mounted last: every route above is matched first. Without a build (development: Vite serves the page) nothing
+# is mounted.
+if config.FRONTEND_DIST.joinpath("index.html").is_file():
+    app.mount("/", SinglePageApp(directory=config.FRONTEND_DIST, html=True), name="web")
 
 if __name__ == "__main__":
     import uvicorn
