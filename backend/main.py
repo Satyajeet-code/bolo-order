@@ -14,6 +14,7 @@ from database import db
 from routes.approval_routes import router as approval_router
 from routes.auth_routes import router as auth_router
 from routes.connector_routes import router as connector_router
+from routes.dashboard_routes import router as dashboard_router
 from routes.health_routes import router as health_router
 from routes.salesman_routes import router as salesman_router
 from routes.voice_routes import router as voice_router
@@ -86,6 +87,7 @@ app.include_router(health_router)
 app.include_router(auth_router)
 app.include_router(salesman_router)
 app.include_router(approval_router)
+app.include_router(dashboard_router)
 app.include_router(voice_router)
 app.include_router(connector_router)
 

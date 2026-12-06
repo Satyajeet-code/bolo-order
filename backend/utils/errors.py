@@ -101,6 +101,10 @@ class TallyCancelFailed(Exception):
     """Tally did not cancel the order (it is not there, or still live after the cancel). Our order stays posted."""
 
 
+class DashboardUnavailable(Exception):
+    """The dashboard could not be read (the database did not answer). Nothing was changed: it is only a read."""
+
+
 class OrderNotSaved(Exception):
     """The order could not be written to the database (it did not answer in time, or refused). Nothing was saved."""
 
