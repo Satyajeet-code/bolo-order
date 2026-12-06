@@ -203,6 +203,30 @@ async def test_a_call_gives_the_model_its_tools():
     ]
 
 
+async def test_a_call_times_and_saves_its_tool_calls_through_the_hooks_of_its_agent():
+    """Every tool call is traced: the agent carries the before, after and error hooks, and they only watch."""
+    agents: list = []
+
+    def runner_factory(agent):
+        agents.append(agent)
+        return FakeRunner([], [])
+
+    service = VoiceSessionService(request_id="test", runner_factory=runner_factory)
+    await asyncio.wait_for(service.run(FakeWebSocket([{"type": "websocket.disconnect"}]), _salesman()), timeout=5)
+
+    agent = agents[0]
+    for hooks in (
+        agent.canonical_before_tool_callbacks,
+        agent.canonical_after_tool_callbacks,
+        agent.canonical_on_tool_error_callbacks,
+    ):
+        assert len(hooks) == 1
+    assert (
+        GeminiLiveIntegration(request_id="test").build_agent("Sharma Distributors").canonical_before_tool_callbacks
+        == []
+    )
+
+
 def test_the_approval_tool_is_the_one_that_runs_in_the_background_and_answers_when_the_agent_is_idle():
     """It waits for the owner, which takes minutes: the others answer at once and stay blocking."""
     by_name = {_name(tool): tool for tool in VoiceSessionService.TOOLS}
