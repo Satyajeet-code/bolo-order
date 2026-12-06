@@ -28,6 +28,8 @@ def _bool(name: str, default: bool) -> bool:
 
 # Logging: LOG_LEVEL is DEBUG, INFO, WARNING or ERROR. The log goes to the console and to logs/app.log.
 LOG_LEVEL = os.environ.get("LOG_LEVEL", "INFO")
+# LOG_TO_FILE=false keeps the log on the console only (Cloud Run collects the console; its disk is memory).
+LOG_TO_FILE = _bool("LOG_TO_FILE", True)
 
 # PostgreSQL (async, asyncpg). Contains the user and password: never log it.
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
@@ -114,3 +116,34 @@ OUTBOX_HANDLER_TIMEOUT_SECONDS = _int("OUTBOX_HANDLER_TIMEOUT_SECONDS", 60)
 # EDU demo set this to one of those days, as YYYY-MM-DD (for example 2026-12-02). Orders, the price in force and the
 # "already an order today" warning then all use this date.
 TALLY_VOUCHER_DATE = os.environ.get("TALLY_VOUCHER_DATE", "").strip()
+
+
+# --- Deployment (A) ---
+# ALLOWED_ORIGINS: the website addresses that may use the login cookie and open the voice websocket, comma separated
+# (for example https://bolo-order-abc123-el.a.run.app). Empty means the local development addresses.
+# FRONTEND_DIST: the built web app (frontend/dist) that the API serves on its own address. Missing folder: not served.
+def _addresses(name: str) -> list[str]:
+    """A comma separated setting as a list of web addresses: spaces, empty items and a closing slash are dropped."""
+    return [a.strip().rstrip("/") for a in os.environ.get(name, "").split(",") if a.strip()]
+
+
+ALLOWED_ORIGINS = _addresses("ALLOWED_ORIGINS")
+FRONTEND_DIST = Path(os.environ.get("FRONTEND_DIST", str(BACKEND_DIR.parent / "frontend" / "dist")))
+
+# --- Cloud Tasks (A) ---
+# A job of the outbox is pushed to POST {PUBLIC_BASE_URL}/internal/outbox/dispatch by a Cloud Tasks queue, which
+# signs the call as CLOUD_TASKS_SERVICE_ACCOUNT (an OIDC token whose audience is PUBLIC_BASE_URL, the service's own
+# run.app address).
+# All three of queue, service account and PUBLIC_BASE_URL must be set, else the in-app worker alone runs the jobs.
+# With Cloud Tasks on, the worker is only the safety net that finds a job whose task was lost: it looks every
+# OUTBOX_SWEEP_SECONDS instead of every OUTBOX_POLL_SECONDS.
+CLOUD_TASKS_QUEUE = os.environ.get("CLOUD_TASKS_QUEUE", "").strip()
+CLOUD_TASKS_LOCATION = os.environ.get("CLOUD_TASKS_LOCATION", "asia-south1").strip()
+CLOUD_TASKS_SERVICE_ACCOUNT = os.environ.get("CLOUD_TASKS_SERVICE_ACCOUNT", "").strip()
+PUBLIC_BASE_URL = os.environ.get("PUBLIC_BASE_URL", "").strip().rstrip("/")
+OUTBOX_SWEEP_SECONDS = _int("OUTBOX_SWEEP_SECONDS", 30)
+
+
+def cloud_tasks_enabled() -> bool:
+    """True when jobs are pushed through Cloud Tasks. Read at the call, so a test can change the settings."""
+    return bool(GOOGLE_CLOUD_PROJECT and CLOUD_TASKS_QUEUE and CLOUD_TASKS_SERVICE_ACCOUNT and PUBLIC_BASE_URL)

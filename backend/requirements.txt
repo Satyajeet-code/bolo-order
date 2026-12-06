@@ -6,6 +6,7 @@ python-dotenv>=1.0
 google-adk>=2.15,<3
 argon2-cffi>=23.1
 email-validator>=2.1
+google-cloud-tasks>=2.18
 
 # tests and linting
 pytest>=8

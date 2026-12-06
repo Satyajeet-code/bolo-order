@@ -55,8 +55,10 @@ class AppLogger:
         level_name = (log_level or config.LOG_LEVEL or "INFO").upper()
         directory = Path(log_dir) if log_dir else _BACKEND_DIR / "logs"
 
-        # Create log directory if it doesn't exist
-        directory.mkdir(parents=True, exist_ok=True)
+        handlers: list[logging.Handler] = [logging.StreamHandler()]
+        if config.LOG_TO_FILE:
+            directory.mkdir(parents=True, exist_ok=True)
+            handlers.append(logging.FileHandler(directory / "app.log", encoding="utf-8"))
 
         # Simple log format
         log_format = "%(asctime)s | %(levelname)-8s | %(message)s | %(name)s | %(funcName)s:%(lineno)d"
@@ -65,10 +67,7 @@ class AppLogger:
         logging.basicConfig(
             level=getattr(logging, level_name, logging.INFO),
             format=log_format,
-            handlers=[
-                logging.StreamHandler(),
-                logging.FileHandler(directory / "app.log", encoding="utf-8"),
-            ],
+            handlers=handlers,
         )
 
         cls._configured = True
