@@ -96,3 +96,14 @@ WHATSAPP_LANGUAGE_CODE_EN = os.environ.get("WHATSAPP_LANGUAGE_CODE_EN", "en")
 WHATSAPP_LANGUAGE_CODE_HI = os.environ.get("WHATSAPP_LANGUAGE_CODE_HI", "en")
 WHATSAPP_RECIPIENT_OVERRIDE = os.environ.get("WHATSAPP_RECIPIENT_OVERRIDE", "").strip()
 WHATSAPP_TIMEOUT_SECONDS = _int("WHATSAPP_TIMEOUT_SECONDS", 10)
+
+# --- Outbox (A) ---
+# The jobs that follow a saved order (today the WhatsApp confirmation) are run by a worker inside the app.
+# OUTBOX_WORKER_ENABLED=false turns it off (for example on a second instance). OUTBOX_POLL_SECONDS is how often it looks
+# for jobs that are due. A job whose attempt began more than OUTBOX_LEASE_SECONDS ago and never ended (the process died)
+# is taken again. A handler that runs longer than OUTBOX_HANDLER_TIMEOUT_SECONDS counts as a failed attempt; keep it
+# well under the lease.
+OUTBOX_WORKER_ENABLED = _bool("OUTBOX_WORKER_ENABLED", True)
+OUTBOX_POLL_SECONDS = _int("OUTBOX_POLL_SECONDS", 2)
+OUTBOX_LEASE_SECONDS = _int("OUTBOX_LEASE_SECONDS", 120)
+OUTBOX_HANDLER_TIMEOUT_SECONDS = _int("OUTBOX_HANDLER_TIMEOUT_SECONDS", 60)

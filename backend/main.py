@@ -15,10 +15,15 @@ from routes.approval_routes import router as approval_router
 from routes.auth_routes import router as auth_router
 from routes.connector_routes import router as connector_router
 from routes.dashboard_routes import router as dashboard_router
+from routes.dead_letter_routes import get_enqueue
+from routes.dead_letter_routes import router as dead_letter_router
 from routes.health_routes import router as health_router
 from routes.salesman_routes import router as salesman_router
 from routes.voice_routes import router as voice_router
 from services.connector_service import ConnectorService
+from services.outbox.registry import register_handler
+from services.outbox_worker import outbox_worker
+from services.whatsapp_service import handle_confirm
 from utils.logger import AppLogger
 
 logger = AppLogger.get_logger(__file__)
@@ -41,19 +46,28 @@ def _log_startup_summary() -> None:
         config.TALLY_VIA_CONNECTOR,
         ConnectorService.is_configured(),
     )
+    logger.info(
+        "WhatsApp: gateway key set: %s, every confirmation goes to the override number: %s, outbox worker: %s",
+        bool(config.WAAUTO_API_KEY),
+        bool(config.WHATSAPP_RECIPIENT_OVERRIDE),
+        "on" if config.OUTBOX_WORKER_ENABLED else "off",
+    )
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Opens the database pool when the app starts and closes it when the app stops."""
+    """Opens the database pool and the outbox worker when the app starts, and closes them when it stops."""
     logger.info("Application startup beginning")
     _log_startup_summary()
     await db.connect()  # raises (and stops the app) when the database cannot be reached
+    if config.OUTBOX_WORKER_ENABLED:
+        outbox_worker.start()
     logger.info("Application startup complete")
     try:
         yield
     finally:
         logger.info("Application shutdown beginning")
+        await outbox_worker.stop()
         await db.disconnect()
         logger.info("Application shutdown complete")
 
@@ -90,6 +104,18 @@ app.include_router(approval_router)
 app.include_router(dashboard_router)
 app.include_router(voice_router)
 app.include_router(connector_router)
+app.include_router(dead_letter_router)
+
+# The jobs that follow a saved order. A job runs the handler registered for its target and action (services/outbox).
+register_handler("whatsapp", "confirm", handle_confirm)  # Developer B's sender
+
+
+async def _outbox_enqueue():
+    """What the dead-letter retry calls to put a job back in the queue: it wakes the outbox worker."""
+    return outbox_worker.enqueue
+
+
+app.dependency_overrides[get_enqueue] = _outbox_enqueue
 
 if __name__ == "__main__":
     import uvicorn
